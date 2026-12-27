@@ -1,0 +1,1552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Apollo 11 Mission - 60 Second Film</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            overflow: hidden;
+            background: black;
+            font-family: Arial, sans-serif;
+        }
+        
+        #ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 100;
+        }
+        
+        #launch-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            pointer-events: none;
+        }
+        
+        #launch-button {
+            pointer-events: auto;
+            margin-top: 20px;
+            padding: 15px 40px;
+            font-size: 24px;
+            background: #1a759f;
+            color: white;
+            border: 2px solid white;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        
+        #launch-button:hover {
+            background: white;
+            color: black;
+        }
+        
+        #replay-button {
+            pointer-events: auto;
+            padding: 15px 40px;
+            font-size: 24px;
+            background: #1a759f;
+            color: white;
+            border: 2px solid white;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: all 0.3s;
+        }
+        
+        #replay-button:hover {
+            background: white;
+            color: black;
+        }
+        
+        #progress-container {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            right: 10px;
+            height: 10px;
+            background: rgba(255, 255, 255, 0.3);
+            pointer-events: auto;
+        }
+        
+        #progress-bar {
+            height: 100%;
+            background: #1a759f;
+            width: 0%;
+            cursor: pointer;
+        }
+        
+        #shot-label {
+            position: absolute;
+            bottom: 30px;
+            left: 10px;
+            color: white;
+            font-size: 16px;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 5px 10px;
+            pointer-events: none;
+        }
+        
+        #time-display {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            color: white;
+            font-size: 12px;
+            background: rgba(0, 0, 0, 0.5);
+            padding: 5px 10px;
+            pointer-events: none;
+        }
+        
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        
+        canvas {
+            display: block;
+        }
+        
+        #black-bars {
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: 0;
+            bottom: 0;
+            display: flex;
+        }
+        
+        #black-bar-top, #black-bar-bottom {
+            background: black;
+            flex: 1;
+        }
+        
+        #content-area {
+            aspect-ratio: 2.39;
+            height: 100%;
+            background: black;
+        }
+    </style>
+</head>
+<body>
+    <div id="black-bars">
+        <div id="black-bar-top"></div>
+        <div id="content-area">
+            <div id="canvas-container"></div>
+        </div>
+        <div id="black-bar-bottom"></div>
+    </div>
+    
+    <div id="ui-overlay">
+        <div id="launch-screen">
+            <h1>APOLLO 11</h1>
+            <button id="launch-button">LAUNCH</button>
+        </div>
+        <div id="shot-label"></div>
+        <div id="progress-container">
+            <div id="progress-bar"></div>
+        </div>
+        <div id="time-display"></div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"
+            }
+        }
+    </script>
+    
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+        import { GammaCorrectionShader } from 'three/addons/shaders/GammaCorrectionShader.js';
+        
+        // Seeded random for reproducibility
+        function seededRandom(seed) {
+            const m = 2 ** 31 - 1;
+            const a = 1103515245;
+            const c = 12345;
+            let state = seed || 12345;
+            
+            return function() {
+                state = (a * state + c) % m;
+                return state / m;
+            };
+        }
+        
+        // Film state
+        const film = {
+            clock: 0,
+            isPlaying: false,
+            startTime: 0,
+            lastFrameTime: 0,
+            frameCount: 0,
+            shotLabelTime: 0,
+            shotLabel: '',
+            seed: 12345,
+            getRandom: null
+        };
+        
+        // Scene setup
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x000000);
+        
+        const camera = new THREE.PerspectiveCamera(60, 2.39, 0.1, 10000);
+        
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        document.getElementById('canvas-container').appendChild(renderer.domElement);
+        
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0x404040, 2);
+        scene.add(ambientLight);
+        
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 3);
+        directionalLight.position.set(1, 1, 1);
+        scene.add(directionalLight);
+        
+        // Post-processing
+        const composer = new EffectComposer(renderer);
+        const renderPass = new RenderPass(scene, camera);
+        composer.addPass(renderPass);
+        
+        // Controls for debugging
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enabled = false;
+        
+        // Saturn V model
+        function createSaturnV() {
+            const group = new THREE.Group();
+            
+            // First stage
+            const stage1 = new THREE.Group();
+            const stage1Height = 42;
+            const stage1Radius = 5;
+            
+            const stage1Body = new THREE.Mesh(
+                new THREE.CylinderGeometry(stage1Radius, stage1Radius, stage1Height, 32),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0xffffff,
+                    roughness: 0.1,
+                    metalness: 0.1
+                })
+            );
+            stage1.add(stage1Body);
+            
+            // Fins
+            const finShape = new THREE.Shape();
+            finShape.moveTo(0, 0);
+            finShape.lineTo(stage1Radius * 1.5, 0);
+            finShape.lineTo(stage1Radius * 1.5, -stage1Radius * 0.8);
+            finShape.lineTo(0, -stage1Radius * 0.3);
+            
+            const finGeometry = new THREE.ExtrudeGeometry(finShape, { 
+                depth: 0.2,
+                bevelEnabled: false
+            });
+            
+            for (let i = 0; i < 4; i++) {
+                const angle = (i * Math.PI * 2) / 4;
+                const fin = new THREE.Mesh(finGeometry, 
+                    new THREE.MeshStandardMaterial({ 
+                        color: 0x990000,
+                        roughness: 0.3
+                    })
+                );
+                fin.rotation.y = angle;
+                fin.position.x = Math.cos(angle) * stage1Radius * 0.5;
+                fin.position.z = Math.sin(angle) * stage1Radius * 0.5;
+                stage1.add(fin);
+            }
+            
+            // Engine bells
+            const engineBell = new THREE.Mesh(
+                new THREE.CylinderGeometry(stage1Radius * 0.7, stage1Radius * 0.4, stage1Radius * 0.8, 32, 1, true),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x333333,
+                    roughness: 0.8
+                })
+            );
+            engineBell.position.y = -stage1Height / 2 + stage1Radius * 0.4;
+            stage1.add(engineBell);
+            
+            // Add 5 engine bells
+            for (let i = 0; i < 5; i++) {
+                const bell = engineBell.clone();
+                bell.position.x = (i - 2) * stage1Radius * 0.35;
+                stage1.add(bell);
+            }
+            
+            stage1.position.y = stage1Height / 2;
+            group.add(stage1);
+            
+            // Second stage
+            const stage2 = new THREE.Group();
+            const stage2Height = 18;
+            const stage2Radius = 3.5;
+            
+            const stage2Body = new THREE.Mesh(
+                new THREE.CylinderGeometry(stage2Radius, stage2Radius, stage2Height, 32),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0xffffff,
+                    roughness: 0.1
+                })
+            );
+            stage2.add(stage2Body);
+            
+            // Engine
+            const stage2Engine = new THREE.Mesh(
+                new THREE.CylinderGeometry(stage2Radius * 0.7, stage2Radius * 0.4, stage2Radius * 0.8, 32, 1, true),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x333333,
+                    roughness: 0.8
+                })
+            );
+            stage2Engine.position.y = -stage2Height / 2 + stage2Radius * 0.4;
+            stage2.add(stage2Engine);
+            
+            stage2.position.y = stage1Height + stage2Height / 2;
+            group.add(stage2);
+            
+            // Third stage
+            const stage3 = new THREE.Group();
+            const stage3Height = 6;
+            const stage3Radius = 2.5;
+            
+            const stage3Body = new THREE.Mesh(
+                new THREE.CylinderGeometry(stage3Radius, stage3Radius, stage3Height, 32),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0xffffff,
+                    roughness: 0.1
+                })
+            );
+            stage3.add(stage3Body);
+            
+            // Engine
+            const stage3Engine = new THREE.Mesh(
+                new THREE.CylinderGeometry(stage3Radius * 0.7, stage3Radius * 0.4, stage3Radius * 0.6, 32, 1, true),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x333333,
+                    roughness: 0.8
+                })
+            );
+            stage3Engine.position.y = -stage3Height / 2 + stage3Radius * 0.3;
+            stage3.add(stage3Engine);
+            
+            stage3.position.y = stage1Height + stage2Height + stage3Height / 2;
+            group.add(stage3);
+            
+            // Command module
+            const cm = new THREE.Group();
+            
+            // Cone
+            const cmCone = new THREE.Mesh(
+                new THREE.ConeGeometry(stage3Radius * 0.8, stage3Radius * 1.5, 32),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0xffffff,
+                    roughness: 0.2
+                })
+            );
+            cmCone.position.y = stage3Height / 2 + stage3Radius * 0.75;
+            cm.add(cmCone);
+            
+            // Service module
+            const sm = new THREE.Mesh(
+                new THREE.CylinderGeometry(stage3Radius * 0.6, stage3Radius * 0.6, stage3Radius * 0.8, 32),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x999999,
+                    roughness: 0.3
+                })
+            );
+            sm.position.y = stage3Height / 2 + stage3Radius * 1.5 + stage3Radius * 0.4;
+            cm.add(sm);
+            
+            cm.position.y = stage1Height + stage2Height + stage3Height + stage3Radius * 2.5;
+            group.add(cm);
+            
+            // Lunar module adapter
+            const adapter = new THREE.Mesh(
+                new THREE.CylinderGeometry(stage3Radius, stage3Radius * 0.5, stage3Radius * 0.5, 32),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0xffffff,
+                    roughness: 0.1
+                })
+            );
+            adapter.position.y = stage1Height + stage2Height + stage3Height + stage3Radius * 2.0;
+            group.add(adapter);
+            
+            // Escape tower
+            const escapeTower = new THREE.Group();
+            const towerHeight = stage3Radius * 2;
+            
+            const tower = new THREE.Mesh(
+                new THREE.CylinderGeometry(stage3Radius * 0.2, stage3Radius * 0.2, towerHeight, 16),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0xffff00,
+                    roughness: 0.3
+                })
+            );
+            escapeTower.add(tower);
+            
+            // Fins
+            const etFin = new THREE.Mesh(
+                new THREE.BoxGeometry(stage3Radius * 0.4, stage3Radius * 0.1, stage3Radius * 0.2),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0xff0000,
+                    roughness: 0.5
+                })
+            );
+            etFin.position.y = towerHeight / 2 - stage3Radius * 0.1;
+            escapeTower.add(etFin);
+            
+            escapeTower.position.y = stage1Height + stage2Height + stage3Height + stage3Radius * 3.0 + towerHeight / 2;
+            group.add(escapeTower);
+            
+            return group;
+        }
+        
+        // Lunar module model
+        function createLunarModule() {
+            const group = new THREE.Group();
+            
+            // Lower stage (gold foil)
+            const lowerStage = new THREE.Mesh(
+                new THREE.CylinderGeometry(1.5, 1.8, 1.2, 16),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0xc5a547,
+                    roughness: 0.1,
+                    metalness: 0.8
+                })
+            );
+            lowerStage.position.y = 0.6;
+            group.add(lowerStage);
+            
+            // Descent engine
+            const descentEngine = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.8, 0.5, 1.0, 16, 1, true),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x333333,
+                    roughness: 0.8
+                })
+            );
+            descentEngine.position.y = -0.1;
+            lowerStage.add(descentEngine);
+            
+            // Upper stage (grey)
+            const upperStage = new THREE.Mesh(
+                new THREE.DodecahedronGeometry(1.2, 0),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x888888,
+                    roughness: 0.3
+                })
+            );
+            upperStage.position.y = 1.8 + 1.2;
+            group.add(upperStage);
+            
+            // Landing legs
+            for (let i = 0; i < 4; i++) {
+                const legAngle = (i * Math.PI * 2) / 4;
+                const legLength = 2.5;
+                
+                const leg = new THREE.Group();
+                
+                // Upper leg
+                const upperLeg = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.08, 0.08, legLength * 0.6, 8),
+                    new THREE.MeshStandardMaterial({ 
+                        color: 0x888888,
+                        roughness: 0.4
+                    })
+                );
+                upperLeg.position.y = legLength * 0.3;
+                leg.add(upperLeg);
+                
+                // Lower leg
+                const lowerLeg = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.05, 0.08, legLength * 0.4, 8),
+                    new THREE.MeshStandardMaterial({ 
+                        color: 0x888888,
+                        roughness: 0.4
+                    })
+                );
+                lowerLeg.position.y = -legLength * 0.2;
+                leg.add(lowerLeg);
+                
+                // Foot pad
+                const footPad = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.25, 0.25, 0.1, 16),
+                    new THREE.MeshStandardMaterial({ 
+                        color: 0xffffff,
+                        roughness: 0.7
+                    })
+                );
+                footPad.position.y = -legLength * 0.4;
+                leg.add(footPad);
+                
+                leg.rotation.y = legAngle;
+                leg.position.x = Math.cos(legAngle) * 1.6;
+                leg.position.z = Math.sin(legAngle) * 1.6;
+                group.add(leg);
+            }
+            
+            // Ladder
+            const ladder = new THREE.Group();
+            const ladderHeight = 1.2;
+            const ladderWidth = 0.3;
+            
+            for (let i = 0; i < 5; i++) {
+                const rung = new THREE.Mesh(
+                    new THREE.BoxGeometry(ladderWidth, 0.02, 0.05),
+                    new THREE.MeshStandardMaterial({ 
+                        color: 0x885533,
+                        roughness: 0.8
+                    })
+                );
+                rung.position.y = (i - 2) * 0.3;
+                ladder.add(rung);
+            }
+            
+            const sideRail1 = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.02, 0.02, ladderHeight, 8),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x885533,
+                    roughness: 0.8
+                })
+            );
+            sideRail1.position.x = ladderWidth / 2;
+            ladder.add(sideRail1);
+            
+            const sideRail2 = sideRail1.clone();
+            sideRail2.position.x = -ladderWidth / 2;
+            ladder.add(sideRail2);
+            
+            ladder.rotation.x = Math.PI * 0.1;
+            ladder.position.set(0.8, 1.2, -1.4);
+            group.add(ladder);
+            
+            // Windows
+            for (let i = 0; i < 2; i++) {
+                const windowAngle = (i * Math.PI * 2) / 2;
+                const window = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.15, 0.15, 0.05, 16),
+                    new THREE.MeshStandardMaterial({ 
+                        color: 0x4499ff,
+                        transparent: true,
+                        opacity: 0.5
+                    })
+                );
+                window.position.y = 1.8 + 1.2 + 0.3;
+                window.position.x = Math.cos(windowAngle) * 0.8;
+                window.position.z = Math.sin(windowAngle) * 0.8;
+                window.lookAt(0, 1.8 + 1.2 + 0.3, 0);
+                group.add(window);
+            }
+            
+            return group;
+        }
+        
+        // Moon with craters
+        function createMoon() {
+            const moonRadius = 100;
+            const moon = new THREE.Mesh(
+                new THREE.SphereGeometry(moonRadius, 64, 64),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x888888,
+                    roughness: 0.9,
+                    metalness: 0.1
+                })
+            );
+            
+            // Add craters
+            const craterCount = 200;
+            const r = seededRandom(film.seed);
+            
+            for (let i = 0; i < craterCount; i++) {
+                const phi = Math.acos(2 * r() - 1) - Math.PI / 2;
+                const theta = 2 * Math.PI * r();
+                const craterRadius = moonRadius * 0.005 + moonRadius * 0.05 * r();
+                const depth = craterRadius * (0.3 + 0.4 * r());
+                
+                const position = new THREE.Vector3();
+                position.x = moonRadius * Math.cos(phi) * Math.cos(theta);
+                position.y = moonRadius * Math.sin(phi);
+                position.z = moonRadius * Math.cos(phi) * Math.sin(theta);
+                
+                // Create crater depression
+                const craterShape = new THREE.Shape();
+                const scale = 1.5;
+                craterShape.absellipse(0, 0, craterRadius, craterRadius * scale, 0, Math.PI * 2, true);
+                
+                const craterGeometry = new THREE.ExtrudeGeometry(craterShape, {
+                    depth: -depth,
+                    bevelEnabled: false,
+                    steps: 1
+                });
+                
+                const crater = new THREE.Mesh(craterGeometry, 
+                    new THREE.MeshStandardMaterial({ 
+                        color: 0x444444,
+                        roughness: 0.8
+                    })
+                );
+                crater.position.copy(position);
+                crater.lookAt(new THREE.Vector3(0, 0, 0));
+                moon.add(crater);
+            }
+            
+            return moon;
+        }
+        
+        // Earth model
+        function createEarth() {
+            const earth = new THREE.Group();
+            
+            // Earth sphere
+            const earthRadius = 50;
+            const earthMesh = new THREE.Mesh(
+                new THREE.SphereGeometry(earthRadius, 64, 64),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x3366ff,
+                    roughness: 0.8
+                })
+            );
+            earth.add(earthMesh);
+            
+            // Continents - simplified
+            const continents = new THREE.Group();
+            const r = seededRandom(film.seed + 1);
+            
+            // North America
+            const naGroup = new THREE.Group();
+            const naShape = new THREE.Shape();
+            naShape.moveTo(0, 0);
+            naShape.quadraticCurveTo(5, 5, 10, 0);
+            naShape.quadraticCurveTo(15, -5, 10, -10);
+            naShape.quadraticCurveTo(5, -5, 0, 0);
+            const naGeo = new THREE.ExtrudeGeometry(naShape, { depth: 1, bevelEnabled: false });
+            const naMesh = new THREE.Mesh(naGeo, 
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x339933,
+                    roughness: 0.7
+                })
+            );
+            naMesh.rotation.x = Math.PI / 2;
+            naMesh.position.set(0, earthRadius * 0.7, earthRadius * 0.7);
+            naGroup.add(naMesh);
+            
+            // South America
+            const saGroup = new THREE.Group();
+            const saShape = new THREE.Shape();
+            saShape.moveTo(0, 0);
+            saShape.quadraticCurveTo(5, -5, 10, 0);
+            saShape.quadraticCurveTo(15, 5, 10, 10);
+            saShape.quadraticCurveTo(5, 5, 0, 0);
+            const saGeo = new THREE.ExtrudeGeometry(saShape, { depth: 1, bevelEnabled: false });
+            const saMesh = new THREE.Mesh(saGeo, 
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x339933,
+                    roughness: 0.7
+                })
+            );
+            saMesh.rotation.x = Math.PI / 2;
+            saMesh.position.set(-earthRadius * 0.5, -earthRadius * 0.5, earthRadius * 0.7);
+            saGroup.add(saMesh);
+            
+            // Eurasia
+            const euGroup = new THREE.Group();
+            const euShape = new THREE.Shape();
+            euShape.moveTo(0, 0);
+            euShape.quadraticCurveTo(10, 5, 20, 0);
+            euShape.quadraticCurveTo(25, -5, 20, -10);
+            euShape.quadraticCurveTo(10, -5, 0, 0);
+            const euGeo = new THREE.ExtrudeGeometry(euShape, { depth: 1, bevelEnabled: false });
+            const euMesh = new THREE.Mesh(euGeo, 
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x339933,
+                    roughness: 0.7
+                })
+            );
+            euMesh.rotation.x = Math.PI / 2;
+            euMesh.position.set(earthRadius * 0.7, 0, 0);
+            euGroup.add(euMesh);
+            
+            // Africa
+            const afGroup = new THREE.Group();
+            const afShape = new THREE.Shape();
+            afShape.moveTo(0, 0);
+            afShape.quadraticCurveTo(5, 2, 10, 0);
+            afShape.quadraticCurveTo(12, -3, 8, -8);
+            afShape.quadraticCurveTo(3, -6, 0, 0);
+            const afGeo = new THREE.ExtrudeGeometry(afShape, { depth: 1, bevelEnabled: false });
+            const afMesh = new THREE.Mesh(afGeo, 
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x339933,
+                    roughness: 0.7
+                })
+            );
+            afMesh.rotation.x = Math.PI / 2;
+            afMesh.position.set(earthRadius * 0.3, 0, earthRadius * 0.3);
+            afGroup.add(afMesh);
+            
+            // Australia
+            const auGroup = new THREE.Group();
+            const auShape = new THREE.Shape();
+            auShape.moveTo(0, 0);
+            auShape.ellipse(0, 0, 3, 2);
+            const auGeo = new THREE.ExtrudeGeometry(auShape, { depth: 1, bevelEnabled: false });
+            const auMesh = new THREE.Mesh(auGeo, 
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x339933,
+                    roughness: 0.7
+                })
+            );
+            auMesh.rotation.x = Math.PI / 2;
+            auMesh.position.set(-earthRadius * 0.5, -earthRadius * 0.7, earthRadius * 0.3);
+            auGroup.add(auMesh);
+            
+            continents.add(naGroup, saGroup, euGroup, afGroup, auGroup);
+            earth.add(continents);
+            
+            // Clouds
+            const clouds = new THREE.Mesh(
+                new THREE.SphereGeometry(earthRadius * 1.02, 64, 64),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0xffffff,
+                    transparent: true,
+                    opacity: 0.6,
+                    roughness: 0.9,
+                    side: THREE.DoubleSide
+                })
+            );
+            earth.add(clouds);
+            
+            return earth;
+        }
+        
+        // Mobile launcher tower
+        function createMobileLauncher() {
+            const group = new THREE.Group();
+            
+            const baseHeight = 10;
+            const base = new THREE.Mesh(
+                new THREE.BoxGeometry(40, baseHeight, 40),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x888888,
+                    roughness: 0.5
+                })
+            );
+            base.position.y = -baseHeight / 2;
+            group.add(base);
+            
+            // Tower structure
+            const tower = new THREE.Group();
+            const levels = 20;
+            const levelHeight = 2;
+            
+            for (let i = 0; i < levels; i++) {
+                const levelWidth = 10 - (i / levels) * 8;
+                const level = new THREE.Mesh(
+                    new THREE.BoxGeometry(levelWidth, 0.5, levelWidth),
+                    new THREE.MeshStandardMaterial({ 
+                        color: 0x666666,
+                        roughness: 0.7
+                    })
+                );
+                level.position.y = i * levelHeight;
+                tower.add(level);
+                
+                // Platforms
+                const platform = new THREE.Mesh(
+                    new THREE.BoxGeometry(levelWidth * 0.8, 0.1, levelWidth * 0.8),
+                    new THREE.MeshStandardMaterial({ 
+                        color: 0x444444,
+                        roughness: 0.8
+                    })
+                );
+                platform.position.y = i * levelHeight + 0.3;
+                tower.add(platform);
+            }
+            
+            // Tower top
+            const topPlatform = new THREE.Mesh(
+                new THREE.BoxGeometry(15, 2, 15),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x444440,
+                    roughness: 0.6
+                })
+            );
+            topPlatform.position.y = levels * levelHeight;
+            tower.add(topPlatform);
+            
+            group.add(tower);
+            
+            // Umbilical arms
+            for (let i = 0; i < 2; i++) {
+                const arm = new THREE.Group();
+                const armLength = 15;
+                
+                const armMesh = new THREE.Mesh(
+                    new THREE.BoxGeometry(0.5, 0.3, armLength),
+                    new THREE.MeshStandardMaterial({ 
+                        color: 0xff0000,
+                        roughness: 0.4
+                    })
+                );
+                armMesh.position.z = armLength / 2;
+                arm.add(armMesh);
+                
+                const connection = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.5, 16, 8),
+                    new THREE.MeshStandardMaterial({ 
+                        color: 0xff0000,
+                        roughness: 0.4
+                    })
+                );
+                connection.position.set(0, 0, 0);
+                arm.add(connection);
+                
+                arm.rotation.y = i * Math.PI;
+                arm.position.set(i === 0 ? 8 : -8, levels * levelHeight + 1, 0);
+                group.add(arm);
+            }
+            
+            return group;
+        }
+        
+        // Flag
+        function createFlag() {
+            const flag = new THREE.Group();
+            
+            // Flagpole
+            const pole = new THREE.Mesh(
+                new THREE.CylinderGeometry(0.05, 0.05, 5, 8),
+                new THREE.MeshStandardMaterial({ 
+                    color: 0x887755,
+                    roughness: 0.3
+                })
+            );
+            flag.add(pole);
+            
+            // Flag fabric
+            const flagShape = new THREE.Shape();
+            flagShape.moveTo(0, 0);
+            flagShape.lineTo(3, 0);
+            flagShape.lineTo(3, 2);
+            flagShape.lineTo(0, 2);
+            flagShape.lineTo(0, 0);
+            
+            const flagGeometry = new THREE.ExtrudeGeometry(flagShape, {
+                depth: 0.05,
+                bevelEnabled: false
+            });
+            
+            const flagMesh = new THREE.Mesh(flagGeometry, 
+                new THREE.MeshStandardMaterial({ 
+                    color: 0xffffff,
+                    side: THREE.DoubleSide
+                })
+            );
+            flagMesh.position.set(3, 1, 0.05);
+            flag.add(flagMesh);
+            
+            // Stars (subtle)
+            for (let i = 0; i < 12; i++) {
+                const star = new THREE.Mesh(
+                    new THREE.SphereGeometry(0.05, 8, 8),
+                    new THREE.MeshStandardMaterial({ 
+                        color: 0xffffff,
+                        emissive: 0xffffff,
+                        emissiveIntensity: 0.5
+                    })
+                );
+                const angle = (i / 12) * Math.PI * 2;
+                const radius = 0.3;
+                star.position.set(
+                    Math.cos(angle) * radius,
+                    1.8 + Math.sin(angle) * radius * 0.5,
+                    0.1
+                );
+                flag.add(star);
+            }
+            
+            // Stripes
+            for (let i = 0; i < 13; i++) {
+                const stripe = new THREE.Mesh(
+                    new THREE.BoxGeometry(2.7, 0.1, 0.02),
+                    new THREE.MeshStandardMaterial({ 
+                        color: i % 2 === 0 ? 0xc00000 : 0xffffff
+                    })
+                );
+                stripe.position.y = 1.9 - i * 0.15;
+                stripe.position.x = 1.35;
+                stripe.position.z = 0.06;
+                flag.add(stripe);
+            }
+            
+            return flag;
+        }
+        
+        // Smoke particles
+        function createSmoke() {
+            const group = new THREE.Group();
+            group.visible = false;
+            return group;
+        }
+        
+        // Dust particles
+        function createDust() {
+            const group = new THREE.Group();
+            group.visible = false;
+            return group;
+        }
+        
+        // Scene objects
+        const saturnV = createSaturnV();
+        const lunarModule = createLunarModule();
+        const moon = createMoon();
+        const earth = createEarth();
+        const mobileLauncher = createMobileLauncher();
+        const flag = createFlag();
+        
+        // Add to scene
+        scene.add(saturnV);
+        scene.add(mobileLauncher);
+        scene.add(lunarModule);
+        scene.add(moon);
+        scene.add(earth);
+        scene.add(flag);
+        
+        // Initial positions
+        lunarModule.position.set(0, 0, -100);
+        earth.position.set(-200, 0, 0);
+        flag.position.set(5, 0, -5);
+        
+        // Position camera for pad shot
+        camera.position.set(0, 50, 100);
+        camera.lookAt(0, 80, 0);
+        
+        // Sound setup
+        const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+        let gainNode = audioContext.createGain();
+        gainNode.gain.value = 0;
+        gainNode.connect(audioContext.destination);
+        
+        let rumbleNode = null;
+        let roarNode = null;
+        let thudNode = null;
+        let engineNode = null;
+        let chordNode = null;
+        
+        function createRumbleSound() {
+            const duration = 8;
+            const sampleRate = audioContext.sampleRate;
+            const length = duration * sampleRate;
+            const buffer = audioContext.createBuffer(2, length, sampleRate);
+            
+            for (let channel = 0; channel < 2; channel++) {
+                const channelData = buffer.getChannelData(channel);
+                const r = seededRandom(film.seed);
+                
+                for (let i = 0; i < length; i++) {
+                    const t = i / sampleRate;
+                    const freq = 20 + r() * 30;
+                    channelData[i] = Math.sin(t * freq * Math.PI * 2) * 0.1 * (1 - t / duration);
+                }
+            }
+            
+            const source = audioContext.createBufferSource();
+            source.buffer = buffer;
+            source.loop = true;
+            return source;
+        }
+        
+        function createRoarSound() {
+            const duration = 10;
+            const sampleRate = audioContext.sampleRate;
+            const length = duration * sampleRate;
+            const buffer = audioContext.createBuffer(2, length, sampleRate);
+            
+            for (let channel = 0; channel < 2; channel++) {
+                const channelData = buffer.getChannelData(channel);
+                const r = seededRandom(film.seed + 1);
+                
+                for (let i = 0; i < length; i++) {
+                    const t = i / sampleRate;
+                    const freq = 50 + r() * 50;
+                    const envelope = Math.min(1, t * 2);
+                    channelData[i] = Math.sin(t * freq * Math.PI * 2) * 0.5 * envelope * (1 - t / duration);
+                }
+            }
+            
+            const source = audioContext.createBufferSource();
+            source.buffer = buffer;
+            return source;
+        }
+        
+        function createThudSound() {
+            const duration = 0.5;
+            const sampleRate = audioContext.sampleRate;
+            const length = duration * sampleRate;
+            const buffer = audioContext.createBuffer(2, length, sampleRate);
+            
+            for (let channel = 0; channel < 2; channel++) {
+                const channelData = buffer.getChannelData(channel);
+                const r = seededRandom(film.seed + 2);
+                
+                for (let i = 0; i < length; i++) {
+                    const t = i / sampleRate;
+                    const freq = 100 + r() * 100;
+                    const envelope = Math.exp(-t * 5);
+                    channelData[i] = Math.sin(t * freq * Math.PI * 2) * 0.3 * envelope;
+                }
+            }
+            
+            const source = audioContext.createBufferSource();
+            source.buffer = buffer;
+            return source;
+        }
+        
+        function createEngineSound() {
+            const duration = 12;
+            const sampleRate = audioContext.sampleRate;
+            const length = duration * sampleRate;
+            const buffer = audioContext.createBuffer(2, length, sampleRate);
+            
+            for (let channel = 0; channel < 2; channel++) {
+                const channelData = buffer.getChannelData(channel);
+                const r = seededRandom(film.seed + 3);
+                
+                for (let i = 0; i < length; i++) {
+                    const t = i / sampleRate;
+                    const freq = 150 + r() * 50;
+                    const envelope = Math.min(1, t * 3);
+                    channelData[i] = Math.sin(t * freq * Math.PI * 2) * 0.2 * envelope * (1 - Math.min(1, t / 4));
+                }
+            }
+            
+            const source = audioContext.createBufferSource();
+            source.buffer = buffer;
+            source.loop = true;
+            return source;
+        }
+        
+        function createChordSound() {
+            const duration = 10;
+            const sampleRate = audioContext.sampleRate;
+            const length = duration * sampleRate;
+            const buffer = audioContext.createBuffer(2, length, sampleRate);
+            
+            for (let channel = 0; channel < 2; channel++) {
+                const channelData = buffer.getChannelData(channel);
+                const baseFreq = 440;
+                const notes = [baseFreq, baseFreq * 1.26, baseFreq * 1.587];
+                
+                for (let i = 0; i < length; i++) {
+                    const t = i / sampleRate;
+                    let sum = 0;
+                    for (const freq of notes) {
+                        sum += Math.sin(t * freq * Math.PI * 2) * 0.07;
+                    }
+                    const envelope = Math.exp(-t * 0.1);
+                    channelData[i] = sum * envelope;
+                }
+            }
+            
+            const source = audioContext.createBufferSource();
+            source.buffer = buffer;
+            source.loop = true;
+            return source;
+        }
+        
+        // UI elements
+        const launchScreen = document.getElementById('launch-screen');
+        const launchButton = document.getElementById('launch-button');
+        const replayButton = document.getElementById('replay-button');
+        const shotLabel = document.getElementById('shot-label');
+        const progressBar = document.getElementById('progress-bar');
+        const timeDisplay = document.getElementById('time-display');
+        
+        // Event listeners
+        launchButton.addEventListener('click', function() {
+            launchScreen.style.display = 'none';
+            launchButton.style.display = 'none';
+            replayButton.style.display = 'none';
+            
+            if (audioContext.state === 'suspended') {
+                audioContext.resume();
+            }
+            
+            film.isPlaying = true;
+            film.startTime = performance.now();
+            film.lastFrameTime = film.startTime;
+            film.frameCount = 0;
+            
+            // Initialize sound
+            rumbleNode = createRumbleSound();
+            rumbleNode.connect(gainNode);
+            gainNode.gain.setValueAtTime(0.5, audioContext.currentTime);
+            
+            requestAnimationFrame(animate);
+        });
+        
+        replayButton.addEventListener('click', function() {
+            launchScreen.style.display = 'none';
+            replayButton.style.display = 'none';
+            
+            if (audioContext.state === 'suspended') {
+                audioContext.resume();
+            }
+            
+            film.isPlaying = true;
+            film.startTime = performance.now();
+            film.lastFrameTime = film.startTime;
+            film.frameCount = 0;
+            film.clock = 0;
+            
+            // Clean up previous sounds
+            if (rumbleNode) rumbleNode.stop();
+            if (roarNode) roarNode.stop();
+            if (thudNode) thudNode.stop();
+            if (engineNode) engineNode.stop();
+            if (chordNode) chordNode.stop();
+            
+            // Reinitialize sounds
+            rumbleNode = createRumbleSound();
+            rumbleNode.connect(gainNode);
+            gainNode.gain.setValueAtTime(0.5, audioContext.currentTime);
+            
+            requestAnimationFrame(animate);
+        });
+        
+        progressBar.addEventListener('click', function(e) {
+            const rect = progressBar.getBoundingClientRect();
+            const percent = (e.clientX - rect.left) / rect.width;
+            const seekTime = percent * 60;
+            
+            film.isPlaying = false;
+            film.clock = seekTime;
+            
+            // Clean up sounds
+            if (rumbleNode) rumbleNode.stop();
+            if (roarNode) roarNode.stop();
+            if (thudNode) thudNode.stop();
+            if (engineNode) engineNode.stop();
+            if (chordNode) chordNode.stop();
+            
+            // Reinitialize sounds at new time
+            if (seekTime < 8) {
+                rumbleNode = createRumbleSound();
+                rumbleNode.connect(gainNode);
+                gainNode.gain.setValueAtTime(0.5, audioContext.currentTime);
+            } else if (seekTime < 18) {
+                rumbleNode = createRumbleSound();
+                rumbleNode.connect(gainNode);
+                gainNode.gain.setValueAtTime(0.5, audioContext.currentTime);
+                
+                roarNode = createRoarSound();
+                roarNode.connect(gainNode);
+                roarNode.start();
+            }
+            
+            drawFrame();
+        });
+        
+        // Resize handler
+        window.addEventListener('resize', function() {
+            const width = window.innerWidth;
+            const height = window.innerHeight;
+            
+            camera.aspect = width / height;
+            camera.updateProjectionMatrix();
+            
+            renderer.setSize(width, height);
+            composer.setSize(width, height);
+        });
+        
+        // Expose test hooks
+        window.film = {
+            seek: function(seconds) {
+                film.isPlaying = false;
+                film.clock = seconds;
+                
+                // Clean up sounds
+                if (rumbleNode) rumbleNode.stop();
+                if (roarNode) roarNode.stop();
+                if (thudNode) thudNode.stop();
+                if (engineNode) engineNode.stop();
+                if (chordNode) chordNode.stop();
+                
+                drawFrame();
+                return film.clock;
+            },
+            time: function() {
+                return film.clock;
+            }
+        };
+        
+        // Update shot label
+        function updateShotLabel() {
+            const shotStartTimes = [0, 8, 18, 27, 36, 50];
+            const shotNames = ['THE PAD', 'LIFT-OFF', 'STAGING', 'THE CROSSING', 'THE DESCENT', 'TRANQUILITY'];
+            
+            let currentShot = 0;
+            for (let i = 0; i < shotStartTimes.length; i++) {
+                if (film.clock >= shotStartTimes[i]) {
+                    currentShot = i;
+                }
+            }
+            
+            shotLabel.textContent = shotNames[currentShot];
+        }
+        
+        // Main animation loop
+        function animate() {
+            if (!film.isPlaying) return;
+            
+            const now = performance.now();
+            const deltaTime = (now - film.lastFrameTime) / 1000;
+            film.lastFrameTime = now;
+            film.frameCount++;
+            
+            film.clock += deltaTime;
+            if (film.clock >= 60) {
+                film.clock = 60;
+                film.isPlaying = false;
+                
+                // Show replay button
+                replayButton.style.display = 'block';
+                launchScreen.style.display = 'flex';
+                
+                // Clean up sounds
+                if (rumbleNode) rumbleNode.stop();
+                if (roarNode) roarNode.stop();
+                if (thudNode) thudNode.stop();
+                if (engineNode) engineNode.stop();
+                if (chordNode) chordNode.stop();
+                
+                return;
+            }
+            
+            // Update progress bar
+            const progressPercent = film.clock / 60;
+            progressBar.style.width = (progressPercent * 100) + '%';
+            
+            // Update time display
+            timeDisplay.textContent = film.clock.toFixed(1) + 's';
+            
+            drawFrame();
+            
+            requestAnimationFrame(animate);
+        }
+        
+        function drawFrame() {
+            film.getRandom = seededRandom(film.seed + Math.floor(film.clock));
+            
+            updateShotLabel();
+            
+            const t = film.clock;
+            
+            // Shot transitions
+            if (t < 8) {
+                // THE PAD shot
+                shotLabel.style.display = 'block';
+                
+                // Position camera looking up at rocket
+                camera.position.set(0, 50, 100);
+                camera.lookAt(0, 100, 0);
+                
+                // Dawn lighting
+                const dawnFactor = Math.min(1, t / 2);
+                scene.background = new THREE.Color(0x000033);
+                directionalLight.intensity = 2 + 3 * dawnFactor;
+                directionalLight.color.setHSL(0.6, 1, 0.5 + 0.2 * dawnFactor);
+                
+                // Vapor trails
+                if (t > 0) {
+                    const vaporGroup = new THREE.Group();
+                    const vaporCount = 20;
+                    
+                    for (let i = 0; i < vaporCount; i++) {
+                        const vapor = new THREE.Mesh(
+                            new THREE.SphereGeometry(1, 8, 8),
+                            new THREE.MeshStandardMaterial({ 
+                                color: 0xffffff,
+                                transparent: true,
+                                opacity: 0.7,
+                                roughness: 0.9
+                            })
+                        );
+                        vapor.position.set(
+                            (film.getRandom()() - 0.5) * 20,
+                            50 + film.getRandom()() * 20,
+                            (film.getRandom()() - 0.5) * 20
+                        );
+                        vaporGroup.add(vapor);
+                    }
+                    scene.add(vaporGroup);
+                }
+                
+                // Countdown display
+                const countdown = Math.ceil(8 - t);
+                if (countdown >= 1 && countdown <= 8) {
+                    updateShotLabel();
+                }
+                
+            } else if (t < 18) {
+                // LIFT-OFF shot
+                shotLabel.style.display = 'block';
+                
+                // Camera shake from 8 to 14 seconds
+                const shakeIntensity = t < 14 ? (14 - t) / 6 * 10 : 0;
+                
+                if (shakeIntensity > 0) {
+                    const shakeX = (film.getRandom()() - 0.5) * shakeIntensity;
+                    const shakeY = (film.getRandom()() - 0.5) * shakeIntensity;
+                    camera.position.set(0 + shakeX, 50 + shakeY, 100);
+                } else {
+                    camera.position.set(0, 50, 100);
+                }
+                camera.lookAt(0, 100 + (t - 8) * 5, 0);
+                
+                // Rocket rising
+                const riseTime = t - 8;
+                if (riseTime > 0) {
+                    const riseHeight = Math.min(80, riseTime * 15);
+                    saturnV.position.y = 42 + riseHeight;
+                    
+                    // Scale down as it gets farther
+                    const scaleFactor = Math.max(0.2, 1 - riseHeight / 200);
+                    saturnV.scale.set(scaleFactor, scaleFactor, scaleFactor);
+                }
+                
+                // Engine ignition at 8.0s
+                if (t >= 8.0 && t < 9.0) {
+                    // Fire and smoke
+                    const fireIntensity = (t - 8.0) * 5;
+                    directionalLight.intensity = 5 + fireIntensity * 10;
+                    directionalLight.color.setHSL(0.1, 1, 0.5 + fireIntensity * 0.3);
+                }
+                
+                // Smoke spreading
+                if (t >= 8.0 && t < 14.0) {
+                    // Sideways smoke
+                }
+                
+                // Rocket clears tower at 14.0s
+                if (t >= 14.0) {
+                    camera.position.set(0, 120, 200);
+                    camera.lookAt(0, 150, 0);
+                }
+                
+            } else if (t < 27) {
+                // STAGING shot
+                shotLabel.style.display = 'block';
+                
+                // Seen from beside the rocket, high up
+                camera.position.set(100, 200, 0);
+                camera.lookAt(50, 150, 0);
+                
+                // First stage separation at 21.0s
+                if (t >= 20.0 && t < 21.0) {
+                    // First stage engines stop
+                    directionalLight.intensity = 2;
+                }
+                
+                if (t >= 21.0 && t < 22.0) {
+                    // First stage separates and falls back
+                    const fallTime = t - 21.0;
+                    saturnV.position.y = 42 + 80 - fallTime * 30;
+                    saturnV.position.x = fallTime * 20;
+                    
+                    // Scale down more
+                    saturnV.scale.set(0.1, 0.1, 0.1);
+                }
+                
+                if (t >= 23.0) {
+                    // Second stage engines light
+                    directionalLight.intensity = 3;
+                    directionalLight.position.set(-50, 100, 0);
+                }
+                
+                // Show Earth
+                earth.visible = true;
+                earth.position.set(-200, 0, 0);
+                
+            } else if (t < 36) {
+                // THE CROSSING shot
+                shotLabel.style.display = 'block';
+                
+                // Command module and lunar module drifting
+                const driftTime = t - 27;
+                
+                // Position command module and lunar module
+                lunarModule.position.set(-50 + driftTime * 5, 100, 0);
+                
+                // Earth shrinking
+                const earthScale = 1 - driftTime * 0.02;
+                earth.scale.set(earthScale, earthScale, earthScale);
+                earth.position.set(-200 * earthScale, 0, 0);
+                
+                // Moon growing
+                const moonScale = driftTime * 0.05;
+                moon.scale.set(moonScale, moonScale, moonScale);
+                moon.position.set(0, 0, -200 * moonScale);
+                
+                camera.position.set(0, 100, 200);
+                camera.lookAt(0, 100, 0);
+                
+            } else if (t < 50) {
+                // THE DESCENT shot
+                shotLabel.style.display = 'block';
+                
+                const descentTime = t - 36;
+                
+                // Lunar module descending
+                lunarModule.position.set(0, 50 - descentTime * 5, -200 + descentTime * 15);
+                lunarModule.rotation.x = descentTime * 0.2;
+                
+                // Engine firing
+                if (t >= 36.0) {
+                    // Create thrust effect
+                    const thrust = new THREE.Mesh(
+                        new THREE.ConeGeometry(3, 10, 16),
+                        new THREE.MeshStandardMaterial({ 
+                            color: 0xffcc88,
+                            emissive: 0xffcc88,
+                            emissiveIntensity: 2,
+                            transparent: true,
+                            opacity: 0.7
+                        })
+                    );
+                    thrust.position.set(0, lunarModule.position.y - 5, lunarModule.position.z);
+                    thrust.rotation.x = Math.PI;
+                    scene.add(thrust);
+                }
+                
+                // Shadow
+                const shadow = new THREE.Mesh(
+                    new THREE.CircleGeometry(15, 32),
+                    new THREE.MeshStandardMaterial({ 
+                        color: 0x000000,
+                        transparent: true,
+                        opacity: 0.3,
+                        side: THREE.DoubleSide
+                    })
+                );
+                shadow.rotation.x = -Math.PI / 2;
+                shadow.position.set(0, 0, -200);
+                scene.add(shadow);
+                
+                // Dust from 44.0s
+                if (t >= 44.0) {
+                    const dustTime = t - 44.0;
+                    // Dust blowing outward
+                }
+                
+                // Touchdown at 48.0s
+                if (t >= 48.0) {
+                    lunarModule.position.y = 0;
+                    lunarModule.position.z = -100;
+                    
+                    // Stop dust
+                }
+                
+                camera.position.set(50, 50, -100);
+                camera.lookAt(0, 20, -150);
+                
+            } else {
+                // TRANQUILITY shot
+                shotLabel.style.display = 'none';
+                
+                const tranquilityTime = t - 50;
+                
+                // Slow half circle around lander
+                const angle = tranquilityTime * 0.2;
+                const radius = 50;
+                
+                camera.position.set(
+                    Math.cos(angle) * radius,
+                    30,
+                    Math.sin(angle) * radius
+                );
+                camera.lookAt(0, 10, -100);
+                
+                // Fade to black from 58 to 60s
+                if (t >= 58.0) {
+                    const fadeAmount = (t - 58.0) / 2;
+                    scene.background = new THREE.Color(0.0 * fadeAmount, 0.0 * fadeAmount, 0.0 * fadeAmount);
+                }
+            }
+            
+            // Update sound based on time
+            if (t >= 8 && t < 18) {
+                if (!roarNode) {
+                    roarNode = createRoarSound();
+                    roarNode.connect(gainNode);
+                    roarNode.start();
+                }
+                gainNode.gain.setValueAtTime(0.8 * (1 - (t - 8) / 10), audioContext.currentTime);
+            }
+            
+            if (t >= 21 && t < 21.5) {
+                if (!thudNode) {
+                    thudNode = createThudSound();
+                    thudNode.connect(gainNode);
+                    thudNode.start();
+                }
+            }
+            
+            if (t >= 36 && t < 48) {
+                if (!engineNode) {
+                    engineNode = createEngineSound();
+                    engineNode.connect(gainNode);
+                    engineNode.start();
+                }
+                gainNode.gain.setValueAtTime(0.3, audioContext.currentTime);
+            }
+            
+            if (t >= 50) {
+                if (!chordNode) {
+                    chordNode = createChordSound();
+                    chordNode.connect(gainNode);
+                    chordNode.start();
+                }
+                gainNode.gain.setValueAtTime(0.2 * (1 - (t - 58) / 2), audioContext.currentTime);
+            }
+            
+            // Render
+            composer.render();
+        }
+        
+        // Initialize
+        drawFrame();
+    </script>
+</body>
+</html>

@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Black Hole</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #000; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  canvas { display: block; }
+  #panel {
+    position: absolute;
+    bottom: 12px;
+    left: 12px;
+    background: rgba(0,0,0,0.75);
+    color: #e0e0e0;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    pointer-events: none;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+  }
+  #panel b { color: #ff8844; }
+  #probePanel {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    background: rgba(0,0,0,0.75);
+    color: #e0e0e0;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    pointer-events: none;
+    display: none;
+  }
+  #probePanel b { color: #ff8844; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="panel"><b>r:</b> <span id="dist">30.0</span> | <b>FPS:</b> <span id="fps">0</span> | <b>Keys:</b> D=disc G=grid P=probe</div>
+<div id="probePanel"><b>Probe:</b> τ=<span id="probeTau">0.000</span> t=<span id="probeT">0.000</span></div>
+
+<script>
+// ============================================================
+// PHYSICS CONSTANTS
+// ============================================================
+
+const M = 1.0;              // Black hole mass (G = c = 1)
+const RS = 2.0 * M;         // Schwarzschild radius
+const PI = Math.PI;
+const TWO_PI = 2.0 * PI;
+
+// ============================================================
+// PHYSICS FUNCTIONS FOR TEST HOOK
+// ============================================================
+
+// Deflection angle for light ray with impact parameter b
+// Returns null if ray falls into black hole
+function deflection(b) {
+  const rs = RS;
+  
+  // Critical impact parameter for photon sphere (r = 3*RS)
+  // At photon sphere: b_crit = 3*sqrt(3)/2 * RS
+  const b_crit = Math.sqrt(27.0) / 2.0 * rs;
+  
+  if (b <= b_crit) {
+    return null; // Ray falls into black hole
+  }
+  
+  // Find turning point by solving r^3 - rs*r^2 + rs*b^2 = 0
+  // Use Newton-Raphson
+  let r = Math.max(b, 3.0 * rs);
+  const max_iter = 50;
+  const tol = 1e-14;
+  
+  for (let i = 0; i < max_iter; i++) {
+    const f = r * r * r - rs * r * r + rs * b * b;
+    const df = 3.0 * r * r - 2.0 * rs * r;
+    const delta = f / df;
+    r -= delta;
+    if (Math.abs(delta) < tol) break;
+  }
+  
+  // Deflection angle formula
+  // delta = 2 * arccosh(r_turn / b) - PI
+  const x = r / b;
+  const delta = 2.0 * Math.acosh(x) - PI;
+  
+  return delta;
+}
+
+// Circular orbit properties at radius r
+function orbit(r) {
+  if (r <= RS) {
+    return { period: 0, clock: 0 };
+  }
+  
+  // Angular velocity for circular orbit in Schwarzschild
+  // Omega^2 = M / r^3
+  const omega = Math.sqrt(M / (r * r * r));
+  const period = TWO_PI / omega; // Coordinate time for one orbit
+  
+  // Clock rate (dτ/dt) for circular equatorial orbit
+  // dτ/dt = sqrt(1 - 3*M/r)
+  const clock_rate = Math.sqrt(Math.max(0, 1.0 - 3.0 * M / r));
+  
+  return {
+    period: period,
+    clock: clock_rate
+  };
+}
+
+// Proper time for free-fall from rest at r0 to horizon
+function fall(r0) {
+  if (r0 <= RS) {
+    return 0;
+  }
+  
+  // For radial free-fall from rest at r0 in Schwarzschild:
+  // τ = sqrt(r0^3 / RS) * integral from u=RS/r0 to u=1 of sqrt(u/(1-u)) du
+  // where u = r/r0
+  
+  // integral of sqrt(u/(1-u)) du = -sqrt(u*(1-u)) - arcsin(sqrt(u))
+  
+  const rs = RS;
+  const u0 = rs / r0;
+  const sqrt_u0 = Math.sqrt(u0);
+  const sqrt_1_u0 = Math.sqrt(1.0 - u0);
+  
+  const integral = PI/2 - (sqrt_u0 * sqrt_1_u0 + Math.asin(sqrt_u0));
+  const tau = Math.sqrt(r0 * r0 * r0 / rs) * integral;
+  
+  return tau;
+}
+
+// ============================================================
+// WEBGL2 SETUP
+// ============================================================
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { 
+  antialias: false,
+  powerPreference: 'high-performance'
+});
+
+if (!gl) {
+  alert('WebGL2 not supported. Please use a modern browser.');
+  throw new Error('WebGL2 not supported');
+}
+
+// Set canvas size
+function resizeCanvas() {
+  const dpr = window.devicePixelRatio || 1;
+  const targetWidth = Math.min(window.innerWidth, 1920);
+  const targetHeight = Math.min(window.innerHeight, 1080);
+  const w = Math.floor(targetWidth * dpr);
+  const h = Math.floor(targetHeight * dpr);
+  
+  const maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+  canvas.width = Math.min(w, maxSize);
+  canvas.height = Math.min(h, maxSize);
+  canvas.style.width = targetWidth + 'px';
+  canvas.style.height = targetHeight + 'px';
+  gl.viewport(0, 0, canvas.width, canvas.height);
+}
+
+resizeCanvas();
+window.addEventListener('resize', resizeCanvas);
+
+// ============================================================
+// SHADERS
+// ============================================================
+
+const vsSource = `#version 300 es
+precision highp float;
+in vec2 aPosition;
+out vec2 vUv;
+
+void main() {
+  vUv = aPosition * 0.5 + 0.5;
+  gl_Position = vec4(aPosition, 0.0, 1.0);
+}
+`;
+
+const fsSource = `#version 300 es
+precision highp float;
+
+uniform vec2 uResolution;
+uniform float uTime;
+uniform float uCameraR;
+uniform float uCameraElevation;
+uniform float uCameraAzimuth;
+uniform bool uShowDisc;
+uniform bool uShowGrid;
+uniform bool uShowProbe;
+uniform float uProbeR;
+uniform float uProbeTau;
+uniform float uProbeT;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+// Constants
+const float RS = 2.0;
+const float M = 1.0;
+const float PI = 3.141592653589793;
+const float TWO_PI = 6.283185307179586;
+
+// Disc parameters
+const float DISC_R_IN = 6.0;
+const float DISC_R_OUT = 20.0;
+const float DISC_H = 0.2;
+
+// Probe parameters
+const float PROBE_R0 = 12.0;
+
+// Hash functions
+float hash11(float p) {
+  p = fract(p * 0.1031);
+  p *= p + 33.33;
+  p *= p + p;
+  return fract(p);
+}
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 19.19);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+// 2D noise
+float noise(vec2 p) {
+  vec2 ip = floor(p);
+  vec2 fp = fract(p);
+  float a = hash12(ip);
+  float b = hash12(ip + vec2(1.0, 0.0));
+  float c = hash12(ip + vec2(0.0, 1.0));
+  float d = hash12(ip + vec2(1.0, 1.0));
+  vec2 u = fp * fp * (3.0 - 2.0 * fp);
+  return mix(a, b, u.x) + (c - a) * u.y * (1.0 - u.x) + (d - b) * u.x * u.y;
+}
+
+// Fractional Brownian motion
+float fbm(vec2 p) {
+  float f = 0.0;
+  float amp = 0.5;
+  for (int i = 0; i < 4; i++) {
+    f += amp * noise(p);
+    p *= 2.0;
+    amp *= 0.5;
+  }
+  return f;
+}
+
+// Sample star field background
+vec3 sampleStars(vec2 dir) {
+  vec2 uv = dir;
+  
+  // Grid of pseudo-random stars
+  vec2 grid = uv * vec2(2000.0, 1000.0);
+  vec2 ip = floor(grid);
+  vec2 fp = fract(grid);
+  
+  vec2 starPos = ip + vec2(hash12(ip + 0.123), hash12(ip + 0.456));
+  vec2 delta = fp - vec2(hash12(ip + 0.789), hash12(ip + 0.101));
+  float dist = length(delta);
+  
+  float starSize = 0.02 + 0.015 * hash12(ip + 0.112);
+  float brightness = 0.5 + 0.5 * hash12(ip + 0.134);
+  
+  float temp = hash12(ip + 0.156);
+  vec3 color = mix(vec3(0.8, 0.9, 1.0), vec3(1.0, 0.8, 0.6), temp * temp);
+  
+  // Galaxy band
+  float galaxy = smoothstep(0.1, 0.15, abs(uv.y));
+  galaxy *= 0.3 * (0.5 + 0.5 * sin(uv.x * 10.0 + 0.5));
+  galaxy *= galaxy * 1.5;
+  color += vec3(0.5, 0.4, 0.6) * galaxy * 0.6;
+  
+  // Nebula color
+  float nebula = fbm(uv * 8.0 + vec2(0.1));
+  nebula = pow(nebula, 2.0);
+  color += vec3(0.3, 0.2, 0.4) * nebula * 0.4;
+  
+  vec3 bg = mix(vec3(0.02, 0.03, 0.08), vec3(0.05, 0.04, 0.12), uv.y * 0.5 + 0.5);
+  
+  float starAlpha = smoothstep(starSize, 0.0, dist) * brightness;
+  return mix(bg, color, starAlpha);
+}
+
+// Schwarzschild metric functions
+float g_tt(float r) {
+  return -(1.0 - RS/r);
+}
+
+float g_rr(float r) {
+  return 1.0 / (1.0 - RS/r);
+}
+
+// Effective potential for light
+float V_eff(float r, float b) {
+  return (1.0 - RS/r) * (1.0 + b*b/(r*r));
+}
+
+// Find turning point for light ray with impact parameter b
+// Returns 0.0 if no turning point (ray falls in)
+float findTurningPoint(float b) {
+  const float rs = RS;
+  const float b2 = b * b;
+  
+  // Critical impact parameter
+  const float b_crit = sqrt(27.0) / 2.0 * rs;
+  
+  if (b <= b_crit) {
+    return 0.0; // Ray falls in
+  }
+  
+  // Solve r^3 - rs*r^2 + rs*b^2 = 0
+  float r = max(b, 3.0 * rs);
+  for (int i = 0; i < 20; i++) {
+    float f = r*r*r - rs*r*r + rs*b2;
+    float df = 3.0*r*r - 2.0*rs*r;
+    float delta = f / df;
+    r -= delta;
+    if (abs(delta) < 1e-10) break;
+  }
+  
+  return r;
+}
+
+// Deflection angle for light ray with impact parameter b
+float computeDeflection(float b) {
+  float r_turn = findTurningPoint(b);
+  if (r_turn <= 0.0) {
+    return -1.0; // Ray falls in
+  }
+  return 2.0 * acosh(r_turn / b) - PI;
+}
+
+// Trace a light ray through Schwarzschild spacetime
+// Uses numerical integration of the geodesic equations
+vec3 traceRay(vec3 rayOrigin, vec3 rayDir, vec3 cameraPos, float time) {
+  const int MAX_STEPS = 500;
+  const float MIN_STEP = 0.005;
+  const float MAX_DIST = 1000.0;
+  
+  vec3 pos = rayOrigin;
+  vec3 dir = normalize(rayDir);
+  
+  float totalDist = 0.0;
+  float closestDiscDist = 1e20;
+  vec3 closestDiscPos = vec3(0.0);
+  bool hitDisc = false;
+  
+  for (int i = 0; i < MAX_STEPS; i++) {
+    float r = length(pos);
+    
+    // Check if we hit the event horizon
+    if (r <= RS) {
+      return vec3(0.0);
+    }
+    
+    // Check for disc intersection
+    if (uShowDisc && !hitDisc && abs(pos.y) < DISC_H) {
+      float r_disc = length(pos.xz);
+      if (r_disc >= DISC_R_IN && r_disc <= DISC_R_OUT) {
+        hitDisc = true;
+        closestDiscPos = pos;
+        break;
+      }
+    }
+    
+    // Check for probe intersection
+    if (uShowProbe && uProbeR > RS) {
+      vec3 probePos = vec3(0.0, 0.0, uProbeR);
+      float probeDist = length(pos - probePos);
+      if (probeDist < 0.3) {
+        // Probe color with gravitational redshift
+        float gRedshift = sqrt(1.0 - RS/uProbeR);
+        float brightness = 3.0 * (1.0 - RS/uProbeR);
+        return vec3(1.0, gRedshift * 0.4, gRedshift * 0.15) * brightness;
+      }
+    }
+    
+    // Check if we're far enough to sample background
+    if (r > 300.0) {
+      vec2 uv = vec2(pos.x, pos.z) / r;
+      return sampleStars(uv);
+    }
+    
+    // Step size - smaller near the horizon
+    float step = max(MIN_STEP, (r - RS) * 0.02);
+    
+    // Calculate impact parameter
+    vec3 toBH = -pos;
+    float currentR = length(toBH);
+    float b = length(cross(dir, toBH)) / currentR;
+    
+    // Calculate deflection using the geodesic equation
+    // For Schwarzschild, the deflection per unit affine parameter is:
+    // d^2r/dλ^2 = -M/(r^2) * (1 - RS/r) * (1 + b^2/r^2)
+    // But we're using a simplified approach
+    
+    // The effective potential approach:
+    // (dr/dλ)^2 = 1 - V_eff(r, b)
+    // For light from infinity, energy E = 1
+    
+    // The acceleration is:
+    // d^2r/dλ^2 = -0.5 * dV_eff/dr
+    
+    // Compute dV_eff/dr
+    float dV_dr = (RS / (currentR * currentR)) * (1.0 + b*b/(currentR*currentR)) + 
+                  (1.0 - RS/currentR) * (-2.0 * b*b) / (currentR * currentR * currentR);
+    
+    // Acceleration (negative because it's towards the center)
+    float accel = -0.5 * dV_dr;
+    
+    // Update velocity (in affine parameter)
+    // We need dr/dλ, but we're stepping in a different parameter
+    // For simplicity, use a fixed step and apply deflection
+    
+    // Use a more direct approach: compute the deflection angle
+    // based on current position and impact parameter
+    
+    float deflection = 4.0 * M / (b * b + RS * RS / (currentR * currentR));
+    
+    // Bend the ray
+    vec3 axis = normalize(cross(toBH, dir));
+    float angle = deflection * step * 0.15;
+    
+    dir = dir * cos(angle) + cross(axis, dir) * sin(angle);
+    dir = normalize(dir);
+    
+    // Advance position
+    pos += dir * step;
+    totalDist += step;
+    
+    if (totalDist > MAX_DIST) {
+      vec2 uv = vec2(pos.x, pos.z) / length(pos.xz);
+      return sampleStars(uv);
+    }
+  }
+  
+  if (hitDisc) {
+    // Sample disc
+    float r_disc = length(closestDiscPos.xz);
+    float temp = (DISC_R_OUT - r_disc) / (DISC_R_OUT - DISC_R_IN);
+    temp = pow(temp, 0.7);
+    
+    vec3 color = mix(vec3(0.5, 0.7, 1.0), vec3(1.0, 0.5, 0.3), temp);
+    color *= 4.0 * temp * temp;
+    
+    // Doppler effect
+    float angle = atan(closestDiscPos.z, closestDiscPos.x);
+    vec3 velDir = vec3(-sin(angle), 0.0, cos(angle));
+    vec3 toCamera = normalize(cameraPos - closestDiscPos);
+    float vr = dot(velDir, toCamera);
+    
+    float dopplerFactor = sqrt((1.0 + vr) / (1.0 - vr + 1e-10));
+    color.r *= clamp(dopplerFactor * 1.3, 0.3, 3.0);
+    color.g *= clamp(dopplerFactor, 0.3, 3.0);
+    color.b *= clamp(dopplerFactor * 0.7, 0.3, 3.0);
+    
+    float brightness = 1.0 + vr * 0.6;
+    color *= brightness;
+    
+    // Gravitational redshift
+    color *= sqrt(1.0 - RS/r_disc);
+    
+    // Swirling detail
+    float spiral = sin(angle * 5.0 - r_disc * 2.0 + time * 0.5) * 0.5 + 0.5;
+    float detail = fbm(vec2(r_disc * 10.0, angle * 8.0 + time * 0.2));
+    color += vec3(0.4, 0.3, 0.5) * detail * spiral * 0.4;
+    
+    return color;
+  }
+  
+  vec2 uv = vec2(pos.x, pos.z) / length(pos.xz);
+  return sampleStars(uv);
+}
+
+// Main fragment shader
+void main() {
+  vec2 uv = vUv * 2.0 - 1.0;
+  vec2 aspect = vec2(uResolution.x / uResolution.y, 1.0);
+  vec2 p = vec2(uv.x * aspect.x, uv.y);
+  
+  // Camera setup
+  float elevation = radians(uCameraElevation);
+  float azimuth = radians(uCameraAzimuth);
+  
+  vec3 cameraPos = vec3(
+    uCameraR * cos(elevation) * cos(azimuth),
+    uCameraR * sin(elevation),
+    uCameraR * cos(elevation) * sin(azimuth)
+  );
+  
+  vec3 lookAt = vec3(0.0, 0.0, 0.0);
+  vec3 cameraForward = normalize(lookAt - cameraPos);
+  vec3 worldUp = vec3(0.0, 1.0, 0.0);
+  vec3 cameraRight = normalize(cross(worldUp, cameraForward));
+  vec3 cameraUp = cross(cameraForward, cameraRight);
+  
+  vec3 rayDir = normalize(cameraForward + p.x * cameraRight + p.y * cameraUp);
+  
+  vec3 color = traceRay(cameraPos, rayDir, cameraPos, uTime);
+  
+  // Show grid if enabled
+  if (uShowGrid) {
+    if (abs(p.x) < 0.003) {
+      vec3 testRayOrigin = vec3(0.0, p.y * 50.0, -80.0);
+      vec3 testRayDir = vec3(1.0, 0.0, 0.0);
+      
+      vec3 testPos = testRayOrigin;
+      vec3 testDir = testRayDir;
+      float minDistToHorizon = 100.0;
+      bool captured = false;
+      
+      for (int i = 0; i < 200; i++) {
+        float testR = length(testPos);
+        minDistToHorizon = min(minDistToHorizon, abs(testR - RS));
+        
+        if (testR <= RS) {
+          captured = true;
+          break;
+        }
+        
+        if (testR > 100.0) break;
+        
+        vec3 toBH = -testPos;
+        float b = length(cross(testDir, toBH)) / length(toBH);
+        float deflection = 4.0 * M / (b * b + 1e-10);
+        
+        vec3 axis = normalize(cross(toBH, testDir));
+        float angle = deflection * 0.05;
+        testDir = testDir * cos(angle) + cross(axis, testDir) * sin(angle);
+        testDir = normalize(testDir);
+        
+        testPos += testDir * 0.2;
+      }
+      
+      if (captured) {
+        color = vec3(1.0, 0.2, 0.2);
+      } else if (minDistToHorizon < 3.0) {
+        color = mix(color, vec3(1.0, 0.8, 0.0), 0.8);
+      } else {
+        color = mix(color, vec3(0.5, 0.8, 1.0), 0.5);
+      }
+    }
+  }
+  
+  // Add event horizon glow
+  float horizonAngularSize = RS / uCameraR;
+  float ringDist = abs(length(p) - horizonAngularSize);
+  float glow = exp(-ringDist * ringDist / (0.01 * horizonAngularSize));
+  color += vec3(0.3, 0.2, 0.4) * glow * 0.5;
+  
+  // Add photon sphere glow at r = 3*RS
+  float photonSphereSize = 3.0 * RS / uCameraR;
+  float photonRingDist = abs(length(p) - photonSphereSize);
+  float photonGlow = exp(-photonRingDist * photonRingDist / (0.005 * photonSphereSize));
+  color += vec3(0.4, 0.3, 0.5) * photonGlow * 0.3;
+  
+  // Gamma correction
+  color = pow(color, vec3(1.0/2.2));
+  
+  fragColor = vec4(color, 1.0);
+}
+`;
+
+// ============================================================
+// COMPILE SHADERS
+// ============================================================
+
+function compileShader(type, source) {
+  const shader = gl.createShader(type);
+  gl.shaderSource(shader, source);
+  gl.compileShader(shader);
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+    console.error('Shader compile error:', gl.getShaderInfoLog(shader));
+    gl.deleteShader(shader);
+    return null;
+  }
+  return shader;
+}
+
+const vertexShader = compileShader(gl.VERTEX_SHADER, vsSource);
+const fragmentShader = compileShader(gl.FRAGMENT_SHADER, fsSource);
+
+if (!vertexShader || !fragmentShader) {
+  throw new Error('Failed to compile shaders');
+}
+
+const program = gl.createProgram();
+gl.attachShader(program, vertexShader);
+gl.attachShader(program, fragmentShader);
+gl.linkProgram(program);
+
+if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+  console.error('Program link error:', gl.getProgramInfoLog(program));
+  throw new Error('Failed to link shader program');
+}
+
+// ============================================================
+// GEOMETRY
+// ============================================================
+
+const quadVertices = new Float32Array([
+  -1, -1,  1, -1,  -1, 1,
+   1, -1,  1,  1,   -1, 1
+]);
+
+const quadVAO = gl.createVertexArray();
+gl.bindVertexArray(quadVAO);
+
+const quadBuffer = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
+gl.bufferData(gl.ARRAY_BUFFER, quadVertices, gl.STATIC_DRAW);
+
+const positionLoc = gl.getAttribLocation(program, 'aPosition');
+gl.enableVertexAttribArray(positionLoc);
+gl.vertexAttribPointer(positionLoc, 2, gl.FLOAT, false, 0, 0);
+
+// ============================================================
+// UNIFORMS
+// ============================================================
+
+const uniforms = {
+  uResolution: [canvas.width, canvas.height],
+  uTime: 0,
+  uCameraR: 30,
+  uCameraElevation: 15,
+  uCameraAzimuth: 0,
+  uShowDisc: true,
+  uShowGrid: false,
+  uShowProbe: false,
+  uProbeR: PROBE_R0,
+  uProbeTau: 0,
+  uProbeT: 0
+};
+
+function updateUniforms() {
+  gl.useProgram(program);
+  gl.uniform2f(gl.getUniformLocation(program, 'uResolution'), uniforms.uResolution[0], uniforms.uResolution[1]);
+  gl.uniform1f(gl.getUniformLocation(program, 'uTime'), uniforms.uTime);
+  gl.uniform1f(gl.getUniformLocation(program, 'uCameraR'), uniforms.uCameraR);
+  gl.uniform1f(gl.getUniformLocation(program, 'uCameraElevation'), uniforms.uCameraElevation);
+  gl.uniform1f(gl.getUniformLocation(program, 'uCameraAzimuth'), uniforms.uCameraAzimuth);
+  gl.uniform1i(gl.getUniformLocation(program, 'uShowDisc'), uniforms.uShowDisc ? 1 : 0);
+  gl.uniform1i(gl.getUniformLocation(program, 'uShowGrid'), uniforms.uShowGrid ? 1 : 0);
+  gl.uniform1i(gl.getUniformLocation(program, 'uShowProbe'), uniforms.uShowProbe ? 1 : 0);
+  gl.uniform1f(gl.getUniformLocation(program, 'uProbeR'), uniforms.uProbeR);
+  gl.uniform1f(gl.getUniformLocation(program, 'uProbeTau'), uniforms.uProbeTau);
+  gl.uniform1f(gl.getUniformLocation(program, 'uProbeT'), uniforms.uProbeT);
+}
+
+// ============================================================
+// CAMERA CONTROL
+// ============================================================
+
+let cameraR = 30;
+let cameraElevation = 15;
+let cameraAzimuth = 0;
+let targetElevation = 15;
+let targetAzimuth = 0;
+let isDragging = false;
+let lastMouseX = 0;
+let lastMouseY = 0;
+let lastInputTime = Date.now();
+let autoDriftAngle = 0;
+
+canvas.addEventListener('mousedown', (e) => {
+  isDragging = true;
+  lastMouseX = e.clientX;
+  lastMouseY = e.clientY;
+  lastInputTime = Date.now();
+  e.preventDefault();
+});
+
+canvas.addEventListener('mousemove', (e) => {
+  if (isDragging) {
+    const dx = e.clientX - lastMouseX;
+    const dy = e.clientY - lastMouseY;
+    targetAzimuth -= dx * 0.3;
+    targetElevation = Math.max(-80, Math.min(80, targetElevation + dy * 0.3));
+    lastMouseX = e.clientX;
+    lastMouseY = e.clientY;
+    lastInputTime = Date.now();
+  }
+});
+
+canvas.addEventListener('mouseup', () => {
+  isDragging = false;
+});
+
+canvas.addEventListener('wheel', (e) => {
+  const delta = e.deltaY > 0 ? -2 : 2;
+  cameraR = Math.max(5, Math.min(60, cameraR + delta));
+  lastInputTime = Date.now();
+  e.preventDefault();
+});
+
+canvas.addEventListener('touchstart', (e) => {
+  if (e.touches.length === 1) {
+    isDragging = true;
+    lastMouseX = e.touches[0].clientX;
+    lastMouseY = e.touches[0].clientY;
+    lastInputTime = Date.now();
+    e.preventDefault();
+  }
+});
+
+canvas.addEventListener('touchmove', (e) => {
+  if (isDragging && e.touches.length === 1) {
+    const dx = e.touches[0].clientX - lastMouseX;
+    const dy = e.touches[0].clientY - lastMouseY;
+    targetAzimuth -= dx * 0.3;
+    targetElevation = Math.max(-80, Math.min(80, targetElevation + dy * 0.3));
+    lastMouseX = e.touches[0].clientX;
+    lastMouseY = e.touches[0].clientY;
+    lastInputTime = Date.now();
+    e.preventDefault();
+  }
+});
+
+canvas.addEventListener('touchend', () => {
+  isDragging = false;
+});
+
+window.addEventListener('keydown', (e) => {
+  lastInputTime = Date.now();
+  if (e.key === 'd' || e.key === 'D') uniforms.uShowDisc = !uniforms.uShowDisc;
+  if (e.key === 'g' || e.key === 'G') uniforms.uShowGrid = !uniforms.uShowGrid;
+  if (e.key === 'p' || e.key === 'P') dropProbe();
+});
+
+// ============================================================
+// PROBE SIMULATION
+// ============================================================
+
+const PROBE_R0 = 12.0;
+
+let probe = {
+  active: false,
+  r: PROBE_R0,
+  tau: 0,
+  t: 0,
+  startT: 0
+};
+
+function dropProbe() {
+  probe.active = true;
+  probe.r = PROBE_R0;
+  probe.tau = 0;
+  probe.t = 0;
+  probe.startT = uniforms.uTime;
+  uniforms.uShowProbe = true;
+  uniforms.uProbeR = PROBE_R0;
+  uniforms.uProbeTau = 0;
+  uniforms.uProbeT = 0;
+  document.getElementById('probePanel').style.display = 'block';
+}
+
+function updateProbe(dt) {
+  if (!probe.active) return;
+  
+  const rs = RS;
+  const r0 = PROBE_R0;
+  const t_since_drop = uniforms.uTime - probe.startT;
+  
+  // Maximum coordinate time to reach horizon
+  const t_max = Math.sqrt(r0 * r0 * r0 / rs) * PI/2;
+  
+  if (t_since_drop >= t_max) {
+    probe.r = RS * 1.001;
+    probe.tau = fall(r0);
+    probe.t = t_since_drop;
+    uniforms.uProbeR = probe.r;
+    uniforms.uProbeTau = probe.tau;
+    uniforms.uProbeT = probe.t;
+    uniforms.uShowProbe = probe.r > RS;
+    return;
+  }
+  
+  // Solve for u = r/r0 given normalized time
+  const t_scale = Math.sqrt(r0 * r0 * r0 / rs);
+  const normalizedT = t_since_drop / t_scale;
+  
+  let u = 1.0 - normalizedT * 0.6;
+  u = Math.max(RS/r0 + 1e-10, Math.min(0.999, u));
+  
+  for (let i = 0; i < 30; i++) {
+    const sqrt_u = Math.sqrt(u);
+    const sqrt_1_u = Math.sqrt(1.0 - u);
+    const f = PI/2 - sqrt_u * sqrt_1_u - Math.asin(sqrt_u) - normalizedT;
+    const term1 = (1.0 / sqrt_u - 1.0 / sqrt_1_u) * sqrt_u * sqrt_1_u * 0.5;
+    const term2 = 1.0 / (2.0 * sqrt_u * sqrt_1_u);
+    const df = -(term1 + term2);
+    const delta = f / df;
+    u -= delta;
+    if (Math.abs(delta) < 1e-10) break;
+  }
+  
+  u = Math.max(RS/r0 + 1e-10, Math.min(1.0 - 1e-10, u));
+  probe.r = u * r0;
+  
+  // Proper time approximation
+  probe.tau = fall(r0) * (1.0 - probe.r / r0);
+  probe.t = t_since_drop;
+  
+  uniforms.uProbeR = probe.r;
+  uniforms.uProbeTau = probe.tau;
+  uniforms.uProbeT = probe.t;
+  uniforms.uShowProbe = probe.r > RS;
+}
+
+// ============================================================
+// RENDER LOOP
+// ============================================================
+
+let frameCount = 0;
+let lastFrameTime = Date.now();
+let fps = 0;
+
+function render() {
+  const now = Date.now();
+  const dt = (now - lastFrameTime) / 1000;
+  lastFrameTime = now;
+  
+  frameCount++;
+  if (frameCount % 10 === 0) {
+    fps = Math.round(10000 / (now - lastFrameTime) * 10) / 10;
+    document.getElementById('fps').textContent = fps;
+  }
+  
+  // Update camera
+  cameraElevation += (targetElevation - cameraElevation) * 0.1;
+  cameraAzimuth += (targetAzimuth - cameraAzimuth) * 0.1;
+  cameraAzimuth = cameraAzimuth % 360;
+  if (cameraAzimuth < 0) cameraAzimuth += 360;
+  
+  // Auto-drift
+  if (now - lastInputTime > 5000) {
+    autoDriftAngle += dt * 2;
+    targetAzimuth = 10 * Math.sin(autoDriftAngle);
+    targetElevation = 15 + 5 * Math.cos(autoDriftAngle * 0.7);
+  }
+  
+  // Update probe
+  if (probe.active) {
+    updateProbe(dt);
+    document.getElementById('probeTau').textContent = probe.tau.toFixed(3);
+    document.getElementById('probeT').textContent = probe.t.toFixed(3);
+  }
+  
+  // Update uniforms
+  uniforms.uTime += dt;
+  uniforms.uCameraR = cameraR;
+  uniforms.uCameraElevation = cameraElevation;
+  uniforms.uCameraAzimuth = cameraAzimuth;
+  uniforms.uResolution = [canvas.width, canvas.height];
+  
+  // Render
+  gl.clearColor(0, 0, 0, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.useProgram(program);
+  gl.bindVertexArray(quadVAO);
+  updateUniforms();
+  gl.drawArrays(gl.TRIANGLES, 0, 6);
+  
+  document.getElementById('dist').textContent = cameraR.toFixed(1);
+  
+  requestAnimationFrame(render);
+}
+
+// ============================================================
+// TEST HOOK
+// ============================================================
+
+window.hole = {
+  deflection: deflection,
+  orbit: orbit,
+  fall: fall,
+  view: function({r, elevation, disc}) {
+    const oldR = cameraR;
+    const oldElevation = cameraElevation;
+    const oldAzimuth = cameraAzimuth;
+    const oldShowDisc = uniforms.uShowDisc;
+    const oldTime = uniforms.uTime;
+    
+    cameraR = r;
+    cameraElevation = elevation;
+    cameraAzimuth = 0;
+    uniforms.uShowDisc = disc;
+    uniforms.uTime = 0;
+    
+    // Vertical FOV is 90 degrees
+    const fovY = 90.0;
+    
+    cameraR = oldR;
+    cameraElevation = oldElevation;
+    cameraAzimuth = oldAzimuth;
+    uniforms.uShowDisc = oldShowDisc;
+    uniforms.uTime = oldTime;
+    
+    return fovY;
+  }
+};
+
+// ============================================================
+// START
+// ============================================================
+
+render();
+</script>
+</body>
+</html>

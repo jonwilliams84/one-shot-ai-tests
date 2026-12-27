@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>3D Marble Run</title>
+<style>
+body { margin:0; overflow:hidden; font-family:sans-serif; }
+#ui { position:absolute; top:10px; left:10px; color:#fff; z-index:1; }
+#combo { font-size:24px; margin-bottom:10px; }
+button { font-size:16px; padding:8px 12px; }
+</style>
+</head>
+<body>
+<div id="ui"><div id="combo">Combo: 0</div><button id="dropBtn">Drop 20 Marbles</button></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r152/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.152.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(() => {
+  // Audio setup
+  const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+  function playCollisionSound(intensity) {
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = 'square';
+    const baseFreq = 200;
+    const freq = baseFreq + intensity * 200;
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1);
+    osc.connect(gain).connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + 0.1);
+  }
+
+  // Scene, camera, renderer
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x202020);
+  const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+  camera.position.set(0, 10, 20);
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.shadowMap.enabled = true;
+  document.body.appendChild(renderer.domElement);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+
+  // Lights
+  const hemiLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
+  hemiLight.position.set(0, 20, 0);
+  scene.add(hemiLight);
+  const dirLight = new THREE.DirectionalLight(0xffffff, 0.5);
+  dirLight.position.set(5, 10, 7);
+  dirLight.castShadow = true;
+  scene.add(dirLight);
+
+  // Ground
+  const groundGeo = new THREE.PlaneGeometry(200, 200);
+  const groundMat = new THREE.MeshPhongMaterial({ color: 0x808080 });
+  const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+  groundMesh.rotation.x = -Math.PI / 2;
+  groundMesh.receiveShadow = true;
+  scene.add(groundMesh);
+
+  // Physics
+  const world = new CANNON.World();
+  world.gravity.set(0, -9.82, 0);
+  world.broadphase = new CANNON.SAPBroadphase(world);
+  world.solver.iterations = 10;
+
+  // Ground physics
+  const groundBody = new CANNON.Body({
+    mass: 0,
+    shape: new CANNON.Plane(),
+    material: new CANNON.Material('ground')
+  });
+  groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+  world.addBody(groundBody);
+
+  // Static obstacles
+  function addBox(pos, size) {
+    const geo = new THREE.BoxGeometry(size.x, size.y, size.z);
+    const mat = new THREE.MeshPhongMaterial({ color: 0x5555ff });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+    const shape = new CANNON.Box(new CANNON.Vec3(size.x / 2, size.y / 2, size.z / 2));
+    const body = new CANNON.Body({ mass: 0, shape: shape });
+    body.position.copy(pos);
+    world.addBody(body);
+  }
+
+  function addBumper(pos, radius) {
+    const geo = new THREE.SphereGeometry(radius, 16, 16);
+    const mat = new THREE.MeshPhongMaterial({ color: 0xff5555 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(pos);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+    const shape = new CANNON.Sphere(radius);
+    const body = new CANNON.Body({ mass: 0, shape: shape });
+    body.position.copy(pos);
+    world.addBody(body);
+  }
+
+  addBox(new THREE.Vector3(0, 1, 0), new THREE.Vector3(4, 2, 0.5));
+  addBox(new THREE.Vector3(-5, 2, 5), new THREE.Vector3(2, 4, 0.5));
+  addBox(new THREE.Vector3(5, 3, -5), new THREE.Vector3(3, 2, 0.5));
+  addBumper(new THREE.Vector3(0, 1, -5), 1);
+  addBumper(new THREE.Vector3(-3, 1, 3), 0.8);
+  addBumper(new THREE.Vector3(4, 1, 2), 1.2);
+
+  // Marbles
+  const marbles = [];
+
+  const comboDiv = document.getElementById('combo');
+  let comboCount = 0;
+  let lastCollision = 0;
+  const comboTimeout = 1000; // ms
+
+  function spawnMarble(position) {
+    const radius = 0.3;
+    const geo = new THREE.SphereGeometry(radius, 16, 16);
+    const mat = new THREE.MeshPhongMaterial({ color: 0xffffff });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.castShadow = true;
+    mesh.position.copy(position);
+    scene.add(mesh);
+
+    const shape = new CANNON.Sphere(radius);
+    const material = new CANNON.Material('marble');
+    const body = new CANNON.Body({ mass: 1, shape: shape, material: material });
+    body.position.copy(position);
+    // Small random horizontal velocity
+    body.velocity.set((Math.random() - 0.5) * 2, 0, (Math.random() - 0.5) * 2);
+    world.addBody(body);
+
+    body.addEventListener('collide', (e) => {
+      let intensity = 0;
+      if (e && e.contact && typeof e.contact.getImpactVelocityAlongNormal === 'function') {
+        intensity = Math.abs(e.contact.getImpactVelocityAlongNormal());
+      }
+      if (intensity < 0.1) intensity = 0.1;
+      playCollisionSound(intensity);
+      const now = performance.now();
+      if (now - lastCollision < comboTimeout) {
+        comboCount++;
+      } else {
+        comboCount = 1;
+      }
+      lastCollision = now;
+      comboDiv.textContent = 'Combo: ' + comboCount;
+    });
+
+    marbles.push({ mesh, body });
+  }
+
+  function dropMarbles(n) {
+    if (audioCtx.resume) {
+      audioCtx.resume();
+    }
+    for (let i = 0; i < n; i++) {
+      const x = (Math.random() - 0.5) * 5;
+      const y = 15 + Math.random() * 5;
+      const z = (Math.random() - 0.5) * 5;
+      spawnMarble(new THREE.Vector3(x, y, z));
+    }
+  }
+
+  document.getElementById('dropBtn').addEventListener('click', () => dropMarbles(20));
+
+  // Resize handling
+  window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth / window.innerHeight;
+    camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight);
+  });
+
+  // Animation loop
+  const timeStep = 1 / 60;
+  let lastTime = performance.now();
+  function animate() {
+    requestAnimationFrame(animate);
+    const now = performance.now();
+    const delta = (now - lastTime) / 1000;
+    lastTime = now;
+    world.step(timeStep, delta, 3);
+    // Update marble meshes
+    for (let i = marbles.length - 1; i >= 0; i--) {
+      const obj = marbles[i];
+      obj.mesh.position.copy(obj.body.position);
+      obj.mesh.quaternion.copy(obj.body.quaternion);
+      if (obj.body.position.y < -10) {
+        world.removeBody(obj.body);
+        scene.remove(obj.mesh);
+        marbles.splice(i, 1);
+      }
+    }
+    controls.update();
+    renderer.render(scene, camera);
+  }
+  animate();
+})();
+</script>
+</body>
+</html>

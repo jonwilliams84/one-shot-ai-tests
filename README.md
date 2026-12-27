@@ -28,6 +28,10 @@ Checks passed, then the time taken. The best check result is in bold. Click a re
 - The last two columns allowed one retry if a go came back empty. The time is for the go that counted, or the longest go if nothing was made.
 - **Every result is from one go.** Run it again and you may get a different one. The models were compressed differently and did not all run on the same server, so the times are a guide, not a speed test.
 
+### The top ten
+
+Eight more models did all fourteen tests for film 6: Gemma 4, gpt-oss, Devstral 2, Qwen3.5, Qwen3.8, Nemotron 3.5 Super, Mistral Small 4 and Mistral Medium 3.5. [See their results and the final order](films/6-top-ten.md).
+
 ## Try them
 
 Download the repo and open any `.html` file in a browser. Tests 1 and 4 need an internet connection. Some pages are broken. That is how the models left them.
@@ -35,7 +39,7 @@ Download the repo and open any `.html` file in a browser. Tests 1 and 4 need an 
 Each test has its own folder:
 
 - `PROMPT.txt` is exactly what the models were told, and `input` is any files they were given.
-- `qwen`, `muse`, `nemotron`, the two `nemochonk` folders, `qwen-3090` and `qwen-pro-6000` are what they wrote, untouched. `index.html` is what they handed over. `first.html` is the first complete version, if we kept one.
+- `qwen`, `muse`, `nemotron`, the two `nemochonk` folders, `qwen-3090`, `qwen-pro-6000` and the eight from [the top ten](films/6-top-ten.md) are what they wrote, untouched. `index.html` is what they handed over. `first.html` is the first complete version, if we kept one.
 - `check` is our checker, if there is one.
 
 To run a checker you need Node and Chrome:
@@ -54,6 +58,7 @@ npm run check 5 qwen     # test number, then the model's folder name
 | 3. [The decider](films/3-the-decider.md) | 9 to 14 | Qwen, Muse, Nemotron | [Watch](https://youtu.be/1_2dO1Y9frQ) |
 | 4. [NemoChonk Nano, twice](films/4-nemochonk-twice.md) | All 14 | NemoChonk on two servers | [Watch](https://youtu.be/4g84cY__FP8) |
 | 5. [£1,200 v £14,000](films/5-3090-vs-pro-6000.md) | All 14 | Qwen on two graphics cards | [Watch](https://youtu.be/xg96HTWAzyk) |
+| 6. [The top ten](films/6-top-ten.md) | All 14 | Ten models, eight of them new | Coming soon |
 
 Each film's page has its winners, and how the models were run.
 

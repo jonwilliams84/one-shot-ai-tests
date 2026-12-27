@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>3D Rubik's Cube Solver</title>
+  <style>
+    :root {
+      --size: 60px; /* size of a cubie */
+      --duration: 0.2s;
+    }
+    body {
+      margin: 0;
+      height: 100vh;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      background: #222;
+      color: #eee;
+      font-family: sans-serif;
+    }
+    #scene {
+      perspective: 800px;
+      margin-top: 20px;
+      width: 400px;
+      height: 400px;
+      position: relative;
+      transform-style: preserve-3d;
+      will-change: transform;
+    }
+    .cube {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform-style: preserve-3d;
+      transform: translate3d(-50%, -50%, -50%);
+    }
+    .cubie {
+      position: absolute;
+      width: var(--size);
+      height: var(--size);
+      transform-style: preserve-3d;
+      transition: transform var(--duration) ease;
+      background: #333; /* dark plastic body */
+    }
+    .face {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      backface-visibility: hidden;
+    }
+    .face.up { transform: rotateX(90deg) translateZ(calc(var(--size) / 2)); }
+    .face.down { transform: rotateX(-90deg) translateZ(calc(var(--size) / 2)); }
+    .face.front { transform: translateZ(calc(var(--size) / 2)); }
+    .face.back { transform: rotateY(180deg) translateZ(calc(var(--size) / 2)); }
+    .face.right { transform: rotateY(90deg) translateZ(calc(var(--size) / 2)); }
+    .face.left { transform: rotateY(-90deg) translateZ(calc(var(--size) / 2)); }
+    .sticker {
+      width: 80%;
+      height: 80%;
+      margin: 10%;
+      border-radius: 8px;
+    }
+    /* Colours */
+    .c-U { background: #fff; }
+    .c-R { background: #e00; }
+    .c-F { background: #0b0; }
+    .c-D { background: #ff0; }
+    .c-L { background: #f80; }
+    .c-B { background: #00d; }
+
+    #controls {
+      margin-top: 10px;
+    }
+    button, input[type="range"] {
+      margin: 4px;
+    }
+    #solutionInfo {
+      margin-top: 10px;
+      max-width: 90%;
+      word-break: break-all;
+    }
+    /* Celebration effect */
+    @keyframes celebrate {
+      0% { transform: scale(1) rotate(0deg); }
+      50% { transform: scale(1.2) rotate(10deg); }
+      100% { transform: scale(1) rotate(0deg); }
+    }
+    .celebrate {
+      animation: celebrate 0.6s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body>
+  <div id="scene">
+    <div id="cube" class="cube"></div>
+  </div>
+  <div id="controls">
+    <button id="scrambleBtn">Scramble</button>
+    <button id="solveBtn">Solve</button>
+    <button id="resetBtn">Reset</button>
+    <label>Speed: <input id="speedSlider" type="range" min="0.1" max="1" step="0.05" value="0.2" /></label>
+  </div>
+  <div id="solutionInfo"></div>
+
+  <script src="solver.js"></script>
+  <script>
+    // Constants and colour mapping
+    const FACE_ORDER = ["U", "R", "F", "D", "L", "B"];
+    const SOLVED_FACELETS = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
+
+    // Store rotation angles for orbit control
+    let orbitX = -30; // degrees
+    let orbitY = 30;
+    const scene = document.getElementById('scene');
+    const cubeDiv = document.getElementById('cube');
+
+    function updateOrbit() {
+      scene.style.transform = `rotateX(${orbitX}deg) rotateY(${orbitY}deg)`;
+    }
+    updateOrbit();
+
+    // Simple drag to orbit
+    let dragging = false;
+    let lastX = 0, lastY = 0;
+    scene.addEventListener('mousedown', e => {
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+    document.addEventListener('mousemove', e => {
+      if (!dragging) return;
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      orbitY += dx * 0.3;
+      orbitX -= dy * 0.3;
+      updateOrbit();
+      lastX = e.clientX;
+      lastY = e.clientY;
+    });
+    document.addEventListener('mouseup', () => (dragging = false));
+
+    // Speed slider adjusts CSS variable
+    const speedSlider = document.getElementById('speedSlider');
+    speedSlider.addEventListener('input', () => {
+      const val = parseFloat(speedSlider.value);
+      document.documentElement.style.setProperty('--duration', `${val}s`);
+    });
+
+    // Initialize cube state
+    window.cube = {
+      _state: SOLVED_FACELETS,
+      facelets() { return this._state; },
+      apply(moves) {
+        this._state = applyMovesToString(this._state, moves);
+        renderCube();
+      },
+      reset() {
+        this._state = SOLVED_FACELETS;
+        renderCube();
+      }
+    };
+
+    // Rendering utilities
+    function clearCube() {
+      while (cubeDiv.firstChild) cubeDiv.removeChild(cubeDiv.firstChild);
+    }
+
+    // Create a cubie element at a given coordinate with coloured stickers
+    function createCubie(coord, colours) {
+      const cubie = document.createElement('div');
+      cubie.className = 'cubie';
+      const size = getComputedStyle(document.documentElement).getPropertyValue('--size');
+      const half = parseFloat(size) / 2;
+      const x = coord.x * half * 2;
+      const y = -coord.y * half * 2; // invert Y for CSS coordinate system
+      const z = -coord.z * half * 2; // invert Z to match right‑handed system
+      cubie.style.transform = `translate3d(${x}px, ${y}px, ${z}px)`;
+      // For each possible face add a sticker if colour present
+      const faceMap = {
+        U: { normal: [0, 1, 0], class: 'up' },
+        D: { normal: [0, -1, 0], class: 'down' },
+        F: { normal: [0, 0, 1], class: 'front' },
+        B: { normal: [0, 0, -1], class: 'back' },
+        R: { normal: [1, 0, 0], class: 'right' },
+        L: { normal: [-1, 0, 0], class: 'left' },
+      };
+      for (const f in faceMap) {
+        if (colours[f]) {
+          const face = document.createElement('div');
+          face.className = `face ${faceMap[f].class}`;
+          const sticker = document.createElement('div');
+          sticker.className = `sticker c-${colours[f]}`;
+          face.appendChild(sticker);
+          cubie.appendChild(face);
+        }
+      }
+      return cubie;
+    }
+
+    // Render the whole cube from the current state
+    function renderCube() {
+      clearCube();
+      const cubeObj = cubeFromFacelets(window.cube._state);
+      // Corners (8)
+      for (let i = 0; i < 8; i++) {
+        const piece = cubeObj.cp[i];
+        const ori = cubeObj.co[i];
+        const base = CORNER_COLOR[piece];
+        // rotate orientation
+        const cols = [
+          base[(0 + ori) % 3],
+          base[(1 + ori) % 3],
+          base[(2 + ori) % 3]
+        ];
+        const faces = {};
+        const coord = CORNER_COORDS[i];
+        // Map orientation order U/D, R/L, F/B
+        if (coord.y === 1) faces.U = ID_COLOR[cols[0]]; else faces.D = ID_COLOR[cols[0]];
+        if (coord.x === 1) faces.R = ID_COLOR[cols[1]]; else faces.L = ID_COLOR[cols[1]];
+        if (coord.z === 1) faces.F = ID_COLOR[cols[2]]; else faces.B = ID_COLOR[cols[2]];
+        cubeDiv.appendChild(createCubie(coord, faces));
+      }
+      // Edges (12) – only those not in slice (edges 0..7) have visible stickers on U/D or F/B faces
+      for (let i = 0; i < 12; i++) {
+        const piece = cubeObj.ep[i];
+        const ori = cubeObj.eo[i];
+        const base = EDGE_COLOR[piece];
+        const cols = ori ? [base[1], base[0]] : base;
+        const faces = {};
+        const coord = EDGE_COORDS[i];
+        // Determine which two faces are present based on coordinate signs (0 means middle)
+        if (coord.y !== 0) faces[coord.y === 1 ? 'U' : 'D'] = ID_COLOR[cols[0]];
+        else faces[coord.z === 1 ? 'F' : 'B'] = ID_COLOR[cols[0]];
+        if (coord.x !== 0) faces[coord.x === 1 ? 'R' : 'L'] = ID_COLOR[cols[1]];
+        else faces[coord.z === 1 ? 'F' : 'B'] = ID_COLOR[cols[1]]; // for slice edges, second face is F/B
+        cubeDiv.appendChild(createCubie(coord, faces));
+      }
+    }
+
+    // Utility to generate a random scramble of N moves
+    function randomScramble(n) {
+      const moves = [];
+      const faces = ["U", "R", "F", "D", "L", "B"];
+      const suffixes = ["", "2", "'"];
+      let lastFace = null;
+      for (let i = 0; i < n; i++) {
+        let f;
+        do {
+          f = faces[Math.floor(Math.random() * 6)];
+        } while (lastFace && (f === lastFace || f === opposite(lastFace)));
+        const s = suffixes[Math.floor(Math.random() * 3)];
+        moves.push(f + s);
+        lastFace = f;
+      }
+      return moves.join(' ');
+    }
+    function opposite(face) {
+      const idx = FACE_ORDER.indexOf(face);
+      return FACE_ORDER[(idx + 3) % 6];
+    }
+
+    // Button handlers
+    document.getElementById('scrambleBtn').addEventListener('click', () => {
+      const scramble = randomScramble(25);
+      window.cube.apply(scramble);
+      document.getElementById('solutionInfo').textContent = 'Scrambled: ' + scramble;
+    });
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      window.cube.reset();
+      document.getElementById('solutionInfo').textContent = '';
+    });
+    document.getElementById('solveBtn').addEventListener('click', async () => {
+      const start = performance.now();
+      const solution = solveCube(window.cube.facelets());
+      const duration = ((performance.now() - start) / 1000).toFixed(3);
+      const infoDiv = document.getElementById('solutionInfo');
+      infoDiv.textContent = `Solution (${solution.split(' ').length} moves) in ${duration}s: ${solution}`;
+      // Animate solution moves one by one
+      const moves = solution.trim().split(/\s+/).filter(Boolean);
+      for (let i = 0; i < moves.length; i++) {
+        await new Promise(r => setTimeout(r, parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--duration')) * 1000 + 30));
+        window.cube.apply(moves[i]);
+      }
+      // Celebrate
+      cubeDiv.classList.add('celebrate');
+      setTimeout(() => cubeDiv.classList.remove('celebrate'), 2000);
+    });
+
+    // Keyboard handling – U,R,F,D,L,B keys with optional Shift for anticlockwise
+    document.addEventListener('keydown', e => {
+      if (e.repeat) return;
+      const keyMap = { KeyU: 'U', KeyR: 'R', KeyF: 'F', KeyD: 'D', KeyL: 'L', KeyB: 'B' };
+      const face = keyMap[e.code];
+      if (!face) return;
+      const move = face + (e.shiftKey ? "'" : "");
+      window.cube.apply(move);
+    });
+
+    // Initial render
+    renderCube();
+  </script>
+</body>
+</html>
+

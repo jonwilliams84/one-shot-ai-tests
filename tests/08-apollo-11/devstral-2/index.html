@@ -1,0 +1,1055 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Apollo 11</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background: black;
+            font-family: Arial, sans-serif;
+        }
+        #container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+        }
+        #canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+        #launchButton, #replayButton {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            padding: 20px 40px;
+            font-size: 24px;
+            background: #333;
+            color: white;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            z-index: 100;
+        }
+        #replayButton {
+            display: none;
+        }
+        #shotTitle {
+            position: absolute;
+            bottom: 60px;
+            left: 20px;
+            color: white;
+            font-size: 24px;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.8);
+            z-index: 10;
+        }
+        #progressBar {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            right: 20px;
+            height: 8px;
+            background: rgba(255,255,255,0.3);
+            border-radius: 4px;
+            cursor: pointer;
+            z-index: 10;
+        }
+        #letterbox {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 5;
+        }
+        #letterbox-top, #letterbox-bottom {
+            position: absolute;
+            left: 0;
+            width: 100%;
+            background: black;
+        }
+        #letterbox-top {
+            top: 0;
+        }
+        #letterbox-bottom {
+            bottom: 0;
+        }
+        #progressFill {
+            position: absolute;
+            bottom: 20px;
+            left: 20px;
+            height: 8px;
+            background: white;
+            border-radius: 4px;
+            width: 0%;
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <canvas id="canvas"></canvas>
+        <button id="launchButton">LAUNCH</button>
+        <button id="replayButton">REPLAY</button>
+        <div id="shotTitle"></div>
+        <div id="progressBar"></div>
+        <div id="progressFill"></div>
+        <div id="letterbox">
+            <div id="letterbox-top"></div>
+            <div id="letterbox-bottom"></div>
+        </div>
+    </div>
+
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://cdn.jsdelivr.net/npm/three@0.165.0/build/three.module.js",
+                "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.165.0/examples/jsm/"
+            }
+        }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // Seeded random number generator
+        class SeededRandom {
+            constructor(seed) {
+                this.seed = seed;
+            }
+            next() {
+                this.seed = (this.seed * 9301 + 49297) % 233280;
+                return this.seed / 233280;
+            }
+            range(min, max) {
+                return min + this.next() * (max - min);
+            }
+        }
+
+        // Film state
+        const film = {
+            clock: 0,
+            playing: false,
+            audioContext: null,
+            gainNode: null,
+            oscillators: [],
+            lastFrameTime: 0,
+            seek(targetTime) {
+                this.clock = targetTime;
+                this.playing = false;
+                updateFilm();
+            },
+            time() {
+                return this.clock;
+            }
+        };
+        window.film = film;
+
+        // Scene setup
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 10000);
+        const renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('canvas'), antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0x404040, 0.5);
+        scene.add(ambientLight);
+
+        const directionalLight = new THREE.DirectionalLight(0xffffff, 1);
+        directionalLight.position.set(1, 1, 1);
+        directionalLight.castShadow = true;
+        directionalLight.shadow.mapSize.width = 2048;
+        directionalLight.shadow.mapSize.height = 2048;
+        scene.add(directionalLight);
+
+        // Audio setup
+        function initAudio() {
+            film.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            film.gainNode = film.audioContext.createGain();
+            film.gainNode.gain.value = 0;
+            film.gainNode.connect(film.audioContext.destination);
+        }
+
+        function playRumble() {
+            const oscillator = film.audioContext.createOscillator();
+            oscillator.type = 'sine';
+            oscillator.frequency.setValueAtTime(30, film.audioContext.currentTime);
+            oscillator.connect(film.gainNode);
+            oscillator.start();
+            film.oscillators.push(oscillator);
+            return oscillator;
+        }
+
+        function playRoar() {
+            const oscillator = film.audioContext.createOscillator();
+            oscillator.type = 'sawtooth';
+            oscillator.frequency.setValueAtTime(80, film.audioContext.currentTime);
+            oscillator.connect(film.gainNode);
+            oscillator.start();
+            film.oscillators.push(oscillator);
+            return oscillator;
+        }
+
+        function playHiss() {
+            const oscillator = film.audioContext.createOscillator();
+            oscillator.type = 'triangle';
+            oscillator.frequency.setValueAtTime(200, film.audioContext.currentTime);
+            oscillator.connect(film.gainNode);
+            oscillator.start();
+            film.oscillators.push(oscillator);
+            return oscillator;
+        }
+
+        function playChord() {
+            const notes = [196, 246.94, 293.66, 329.63]; // G3, B3, D4, E4
+            notes.forEach(freq => {
+                const oscillator = film.audioContext.createOscillator();
+                oscillator.type = 'sine';
+                oscillator.frequency.setValueAtTime(freq, film.audioContext.currentTime);
+                oscillator.connect(film.gainNode);
+                oscillator.start();
+                film.oscillators.push(oscillator);
+            });
+        }
+
+        function stopAllOscillators() {
+            film.oscillators.forEach(osc => {
+                try { osc.stop(); } catch(e) {}
+            });
+            film.oscillators = [];
+        }
+
+        // Models
+        function createSaturnV() {
+            const group = new THREE.Group();
+
+            // First stage (base)
+            const firstStageHeight = 42.5;
+            const firstStageDiameter = 10.1;
+            const firstStageGeometry = new THREE.CylinderGeometry(firstStageDiameter/2, firstStageDiameter/2, firstStageHeight, 32, 1, true);
+            const firstStageMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff });
+            const firstStage = new THREE.Mesh(firstStageGeometry, firstStageMaterial);
+            firstStage.position.y = firstStageHeight / 2;
+            firstStage.castShadow = true;
+            firstStage.receiveShadow = true;
+            group.add(firstStage);
+
+            // Add roll pattern (black blocks)
+            const blockHeight = 2;
+            const blockWidth = 3;
+            const blockDepth = 0.2;
+            const blocksPerRow = 16;
+            const rows = Math.floor(firstStageHeight / blockHeight);
+
+            for (let r = 0; r < rows; r++) {
+                for (let b = 0; b < blocksPerRow; b++) {
+                    const angle = (b / blocksPerRow) * Math.PI * 2;
+                    const x = Math.cos(angle) * (firstStageDiameter/2 - blockDepth/2);
+                    const z = Math.sin(angle) * (firstStageDiameter/2 - blockDepth/2);
+                    const y = -firstStageHeight/2 + r * blockHeight + blockHeight/2;
+
+                    const blockGeometry = new THREE.BoxGeometry(blockWidth, blockHeight, blockDepth);
+                    const blockMaterial = new THREE.MeshStandardMaterial({ color: 0x000000 });
+                    const block = new THREE.Mesh(blockGeometry, blockMaterial);
+                    block.position.set(x, y, z);
+                    block.lookAt(0, y, 0);
+                    firstStage.add(block);
+                }
+            }
+
+            // Second stage
+            const secondStageHeight = 24.8;
+            const secondStageDiameter = 10.1;
+            const secondStageGeometry = new THREE.CylinderGeometry(secondStageDiameter/2, secondStageDiameter/2, secondStageHeight, 32, 1, true);
+            const secondStage = new THREE.Mesh(secondStageGeometry, new THREE.MeshStandardMaterial({ color: 0xffffff }));
+            secondStage.position.y = firstStageHeight + secondStageHeight / 2;
+            secondStage.castShadow = true;
+            secondStage.receiveShadow = true;
+            group.add(secondStage);
+
+            // Third stage
+            const thirdStageHeight = 18.4;
+            const thirdStageDiameter = 6.6;
+            const thirdStageGeometry = new THREE.CylinderGeometry(thirdStageDiameter/2, thirdStageDiameter/2, thirdStageHeight, 32, 1, true);
+            const thirdStage = new THREE.Mesh(thirdStageGeometry, new THREE.MeshStandardMaterial({ color: 0xffffff }));
+            thirdStage.position.y = firstStageHeight + secondStageHeight + thirdStageHeight / 2;
+            thirdStage.castShadow = true;
+            thirdStage.receiveShadow = true;
+            group.add(thirdStage);
+
+            // Command module
+            const commandModuleGeometry = new THREE.ConeGeometry(3, 4, 32);
+            const commandModule = new THREE.Mesh(commandModuleGeometry, new THREE.MeshStandardMaterial({ color: 0xcccccc }));
+            commandModule.position.y = firstStageHeight + secondStageHeight + thirdStageHeight + 2;
+            commandModule.rotation.x = Math.PI;
+            group.add(commandModule);
+
+            // Escape tower
+            const escapeTowerGeometry = new THREE.CylinderGeometry(0.5, 0.5, 8, 8);
+            const escapeTower = new THREE.Mesh(escapeTowerGeometry, new THREE.MeshStandardMaterial({ color: 0x666666 }));
+            escapeTower.position.y = firstStageHeight + secondStageHeight + thirdStageHeight + 6;
+            group.add(escapeTower);
+
+            // Engines
+            const engineCount = 5;
+            const engineDiameter = 2.5;
+            for (let i = 0; i < engineCount; i++) {
+                const angle = (i / engineCount) * Math.PI * 2;
+                const x = Math.cos(angle) * 3;
+                const z = Math.sin(angle) * 3;
+                const engineGeometry = new THREE.ConeGeometry(engineDiameter/2, 6, 32);
+                const engine = new THREE.Mesh(engineGeometry, new THREE.MeshStandardMaterial({ color: 0x333333 }));
+                engine.position.set(x, -firstStageHeight/2 - 3, z);
+                engine.rotation.x = Math.PI;
+                group.add(engine);
+            }
+
+            return group;
+        }
+
+        function createLunarModule() {
+            const group = new THREE.Group();
+
+            // Lower stage (gold foil)
+            const lowerStageGeometry = new THREE.BoxGeometry(4, 2, 4);
+            const lowerStageMaterial = new THREE.MeshStandardMaterial({ color: 0xD4AF37 }); // Gold
+            const lowerStage = new THREE.Mesh(lowerStageGeometry, lowerStageMaterial);
+            lowerStage.position.y = 1;
+            lowerStage.castShadow = true;
+            lowerStage.receiveShadow = true;
+            group.add(lowerStage);
+
+            // Upper stage (grey angular)
+            const upperStageGeometry = new THREE.BoxGeometry(3, 1.5, 3);
+            const upperStageMaterial = new THREE.MeshStandardMaterial({ color: 0x666666 });
+            const upperStage = new THREE.Mesh(upperStageGeometry, upperStageMaterial);
+            upperStage.position.y = 2.5;
+            upperStage.castShadow = true;
+            upperStage.receiveShadow = true;
+            group.add(upperStage);
+
+            // Legs
+            const legGeometry = new THREE.CylinderGeometry(0.2, 0.2, 3, 8);
+            const legMaterial = new THREE.MeshStandardMaterial({ color: 0x888888 });
+            
+            const legPositions = [
+                { x: 1.5, z: 1.5 },
+                { x: -1.5, z: 1.5 },
+                { x: -1.5, z: -1.5 },
+                { x: 1.5, z: -1.5 }
+            ];
+
+            legPositions.forEach((pos, i) => {
+                const leg = new THREE.Mesh(legGeometry, legMaterial);
+                leg.position.set(pos.x, -1.5, pos.z);
+                leg.castShadow = true;
+                group.add(leg);
+
+                // Foot pad
+                const padGeometry = new THREE.CylinderGeometry(0.5, 0.5, 0.2, 16);
+                const padMaterial = new THREE.MeshStandardMaterial({ color: 0x555555 });
+                const pad = new THREE.Mesh(padGeometry, padMaterial);
+                pad.position.set(pos.x, -3, pos.z);
+                pad.rotation.x = Math.PI / 2;
+                pad.castShadow = true;
+                group.add(pad);
+
+                // Ladder on front leg
+                if (i === 0) {
+                    const ladderGeometry = new THREE.BoxGeometry(0.1, 0.1, 2.5);
+                    const ladderMaterial = new THREE.MeshStandardMaterial({ color: 0xaaaaaa });
+                    const ladder = new THREE.Mesh(ladderGeometry, ladderMaterial);
+                    ladder.position.set(pos.x + 0.3, -0.75, pos.z);
+                    ladder.castShadow = true;
+                    group.add(ladder);
+                }
+            });
+
+            // Windows
+            const windowGeometry = new THREE.BoxGeometry(0.5, 0.3, 0.1);
+            const windowMaterial = new THREE.MeshStandardMaterial({ color: 0x0066cc, transparent: true, opacity: 0.7 });
+            
+            const window1 = new THREE.Mesh(windowGeometry, windowMaterial);
+            window1.position.set(1.4, 2.5, 1.45);
+            group.add(window1);
+
+            const window2 = new THREE.Mesh(windowGeometry, windowMaterial);
+            window2.position.set(-1.4, 2.5, 1.45);
+            group.add(window2);
+
+            // Engine
+            const engineGeometry = new THREE.ConeGeometry(1.5, 2, 32);
+            const engineMaterial = new THREE.MeshStandardMaterial({ color: 0x333333 });
+            const engine = new THREE.Mesh(engineGeometry, engineMaterial);
+            engine.position.y = -1;
+            engine.rotation.x = Math.PI;
+            engine.castShadow = true;
+            group.add(engine);
+
+            return group;
+        }
+
+        function createEarth() {
+            const geometry = new THREE.SphereGeometry(6.371, 64, 64);
+            const material = new THREE.MeshStandardMaterial({
+                color: 0x1E90FF,
+                map: createEarthTexture()
+            });
+            const earth = new THREE.Mesh(geometry, material);
+            earth.receiveShadow = true;
+            return earth;
+        }
+
+        function createEarthTexture() {
+            const size = 1024;
+            const canvas = document.createElement('canvas');
+            canvas.width = size;
+            canvas.height = size;
+            const ctx = canvas.getContext('2d');
+
+            // Ocean
+            ctx.fillStyle = '#1E90FF';
+            ctx.fillRect(0, 0, size, size);
+
+            // Continents
+            ctx.fillStyle = '#90EE90';
+            ctx.beginPath();
+            ctx.moveTo(size*0.3, size*0.2);
+            ctx.lineTo(size*0.4, size*0.1);
+            ctx.lineTo(size*0.6, size*0.15);
+            ctx.lineTo(size*0.7, size*0.3);
+            ctx.lineTo(size*0.6, size*0.5);
+            ctx.lineTo(size*0.4, size*0.6);
+            ctx.lineTo(size*0.3, size*0.5);
+            ctx.closePath();
+            ctx.fill();
+
+            // Clouds
+            ctx.fillStyle = 'rgba(255,255,255,0.7)';
+            ctx.globalAlpha = 0.5;
+            for (let i = 0; i < 20; i++) {
+                const x = Math.random() * size;
+                const y = Math.random() * size;
+                const r = Math.random() * 50 + 20;
+                ctx.beginPath();
+                ctx.arc(x, y, r, 0, Math.PI * 2);
+                ctx.fill();
+            }
+            ctx.globalAlpha = 1;
+
+            return new THREE.CanvasTexture(canvas);
+        }
+
+        function createMoon() {
+            const geometry = new THREE.SphereGeometry(1737.4, 64, 64);
+            const material = new THREE.MeshStandardMaterial({
+                color: 0xCCCCCC,
+                roughness: 0.9,
+                metalness: 0.1
+            });
+            const moon = new THREE.Mesh(geometry, material);
+            moon.receiveShadow = true;
+
+            // Add craters
+            const craterCount = 200;
+            const seededRandom = new SeededRandom(42);
+            for (let i = 0; i < craterCount; i++) {
+                const size = seededRandom.range(0.05, 0.5);
+                const depth = size * 0.3;
+                const craterGeometry = new THREE.ConeGeometry(size, depth, 16);
+                const craterMaterial = new THREE.MeshStandardMaterial({ color: 0x888888 });
+                const crater = new THREE.Mesh(craterGeometry, craterMaterial);
+                
+                const theta = seededRandom.next() * Math.PI * 2;
+                const phi = Math.acos(2 * seededRandom.next() - 1);
+                const radius = 1737.4;
+                
+                crater.position.x = radius * Math.sin(phi) * Math.cos(theta);
+                crater.position.y = radius * Math.cos(phi);
+                crater.position.z = radius * Math.sin(phi) * Math.sin(theta);
+                
+                crater.lookAt(0, 0, 0);
+                crater.rotateX(Math.PI / 2);
+                
+                moon.add(crater);
+            }
+
+            return moon;
+        }
+
+        function createRedTower() {
+            const group = new THREE.Group();
+
+            // Main tower structure
+            const towerHeight = 120;
+            const towerWidth = 5;
+            const towerGeometry = new THREE.BoxGeometry(towerWidth, towerHeight, towerWidth);
+            const towerMaterial = new THREE.MeshStandardMaterial({ color: 0xFF0000 });
+            const tower = new THREE.Mesh(towerGeometry, towerMaterial);
+            tower.position.y = towerHeight / 2;
+            tower.castShadow = true;
+            tower.receiveShadow = true;
+            group.add(tower);
+
+            // Cross beams
+            const beamLength = 20;
+            const beamGeometry = new THREE.BoxGeometry(beamLength, 1, 1);
+            const beamMaterial = new THREE.MeshStandardMaterial({ color: 0xFF3333 });
+
+            for (let i = 0; i < 10; i++) {
+                const beam = new THREE.Mesh(beamGeometry, beamMaterial);
+                beam.position.y = 10 + i * 10;
+                beam.castShadow = true;
+                group.add(beam);
+            }
+
+            return group;
+        }
+
+        function createFlag() {
+            const group = new THREE.Group();
+
+            // Flag pole
+            const poleGeometry = new THREE.CylinderGeometry(0.1, 0.1, 2, 8);
+            const poleMaterial = new THREE.MeshStandardMaterial({ color: 0x666666 });
+            const pole = new THREE.Mesh(poleGeometry, poleMaterial);
+            pole.position.y = 1;
+            pole.castShadow = true;
+            group.add(pole);
+
+            // Flag
+            const flagGeometry = new THREE.PlaneGeometry(1.5, 1);
+            const flagMaterial = new THREE.MeshStandardMaterial({
+                color: 0xB22234,
+                side: THREE.DoubleSide
+            });
+            const flag = new THREE.Mesh(flagGeometry, flagMaterial);
+            flag.position.set(0.75, 1.5, 0);
+            flag.castShadow = true;
+            group.add(flag);
+
+            return group;
+        }
+
+        // Scene objects
+        const saturnV = createSaturnV();
+        const lunarModule = createLunarModule();
+        const earth = createEarth();
+        const moon = createMoon();
+        const redTower = createRedTower();
+        const flag = createFlag();
+
+        // Position objects (they'll be moved in the film)
+        saturnV.position.set(0, 0, 0);
+        lunarModule.position.set(0, 0, 0);
+        earth.position.set(0, 0, 0);
+        moon.position.set(0, 0, 0);
+        redTower.position.set(15, 0, 0);
+        flag.position.set(0, 0, 0);
+
+        // Add to scene (will be managed by film)
+        scene.add(saturnV);
+        scene.add(lunarModule);
+        scene.add(earth);
+        scene.add(moon);
+        scene.add(redTower);
+        scene.add(flag);
+
+        // VFX
+        const vapourParticles = [];
+        const fireParticles = [];
+        const smokeParticles = [];
+        const dustParticles = [];
+
+        function createParticleSystem(count, color) {
+            const particles = [];
+            const material = new THREE.MeshBasicMaterial({ color: color });
+            for (let i = 0; i < count; i++) {
+                const geometry = new THREE.SphereGeometry(0.2, 8, 8);
+                const particle = new THREE.Mesh(geometry, material);
+                particle.visible = false;
+                scene.add(particle);
+                particles.push(particle);
+            }
+            return particles;
+        }
+
+        vapourParticles.push(...createParticleSystem(100, 0xAAAAAA));
+        fireParticles.push(...createParticleSystem(200, 0xFF4400));
+        smokeParticles.push(...createParticleSystem(150, 0x555555));
+        dustParticles.push(...createParticleSystem(300, 0x888888));
+
+        // Film logic
+        function updateFilm() {
+            const time = film.clock;
+            const seededRandom = new SeededRandom(Math.floor(time * 1000));
+
+            // Clear scene
+            scene.children = scene.children.filter(obj => 
+                obj.type !== 'Group' && 
+                obj.type !== 'Mesh' &&
+                obj !== directionalLight &&
+                obj !== ambientLight
+            );
+
+            // Update shot title
+            const shotTitle = document.getElementById('shotTitle');
+            let currentShot = '';
+
+            if (time < 8) {
+                currentShot = 'THE PAD';
+                shotTitle.textContent = time < 3 ? 'THE PAD' : '';
+                setupPadShot(time);
+            } else if (time < 18) {
+                currentShot = 'LIFT-OFF';
+                shotTitle.textContent = time < 21 ? 'LIFT-OFF' : '';
+                setupLiftoffShot(time, seededRandom);
+            } else if (time < 27) {
+                currentShot = 'STAGING';
+                shotTitle.textContent = time < 30 ? 'STAGING' : '';
+                setupStagingShot(time);
+            } else if (time < 36) {
+                currentShot = 'THE CROSSING';
+                shotTitle.textContent = time < 39 ? 'THE CROSSING' : '';
+                setupCrossingShot(time);
+            } else if (time < 50) {
+                currentShot = 'THE DESCENT';
+                shotTitle.textContent = time < 53 ? 'THE DESCENT' : '';
+                setupDescentShot(time, seededRandom);
+            } else {
+                currentShot = 'TRANQUILITY';
+                shotTitle.textContent = time < 53 ? 'TRANQUILITY' : '';
+                setupTranquilityShot(time);
+            }
+
+            // Update audio
+            updateAudio(time);
+
+            // Update progress bar
+            const progress = Math.min(time / 60, 1);
+            document.getElementById('progressFill').style.width = `${progress * 100}%`;
+
+            // Fade to black at end
+            if (time >= 58) {
+                const fade = (time - 58) / 2;
+                renderer.setClearColor(new THREE.Color(`hsl(0, 0%, ${100 - fade * 100}%)`));
+            } else {
+                renderer.setClearColor(0x000000);
+            }
+
+            // Render
+            renderer.render(scene, camera);
+        }
+
+        function setupPadShot(time) {
+            // Camera: low looking up
+            camera.position.set(20, 5, 0);
+            camera.lookAt(0, 20, 0);
+            camera.fov = 60;
+            camera.updateProjectionMatrix();
+
+            // Position objects
+            saturnV.position.set(0, 0, 0);
+            redTower.position.set(15, 0, 0);
+            scene.add(saturnV);
+            scene.add(redTower);
+
+            // Lighting: dawn
+            directionalLight.position.set(0.5, 0.2, 0.8);
+            directionalLight.intensity = 0.8;
+            ambientLight.intensity = 0.3;
+
+            // Vapour effect
+            const vapourCount = Math.floor(seededRandom.range(20, 50));
+            for (let i = 0; i < vapourCount; i++) {
+                if (i < vapourParticles.length) {
+                    const particle = vapourParticles[i];
+                    particle.position.set(
+                        seededRandom.range(-5, 5),
+                        seededRandom.range(10, 40),
+                        seededRandom.range(-5, 5)
+                    );
+                    particle.scale.setScalar(seededRandom.range(0.5, 2));
+                    particle.visible = true;
+                }
+            }
+
+            // Countdown
+            if (Math.floor(time) >= 1 && Math.floor(time) <= 8) {
+                const countdown = 8 - Math.floor(time) + 1;
+                // Display countdown (would need to create text mesh)
+            }
+        }
+
+        function setupLiftoffShot(time, seededRandom) {
+            // Camera: shaking, looking up
+            const shakeAmount = time < 14 ? 0.5 : 0;
+            camera.position.set(
+                25 + seededRandom.range(-shakeAmount, shakeAmount),
+                10 + seededRandom.range(-shakeAmount, shakeAmount),
+                seededRandom.range(-shakeAmount, shakeAmount)
+            );
+            camera.lookAt(0, 20, 0);
+            camera.fov = 60;
+            camera.updateProjectionMatrix();
+
+            // Rocket rising
+            const rocketHeight = time < 9 ? 0 : (time - 9) * 10;
+            saturnV.position.y = rocketHeight;
+            redTower.position.set(15, 0, 0);
+            scene.add(saturnV);
+            scene.add(redTower);
+
+            // Fire and smoke
+            if (time >= 8) {
+                const fireCount = Math.min(200, Math.floor((time - 8) * 20));
+                for (let i = 0; i < fireCount; i++) {
+                    if (i < fireParticles.length) {
+                        const particle = fireParticles[i];
+                        const angle = seededRandom.next() * Math.PI * 2;
+                        const distance = seededRandom.range(2, 8);
+                        particle.position.set(
+                            Math.cos(angle) * distance,
+                            -5 + seededRandom.range(0, 5),
+                            Math.sin(angle) * distance
+                        );
+                        particle.scale.setScalar(seededRandom.range(0.5, 2));
+                        particle.visible = true;
+                    }
+                }
+
+                const smokeCount = Math.min(150, Math.floor((time - 8) * 15));
+                for (let i = 0; i < smokeCount; i++) {
+                    if (i < smokeParticles.length) {
+                        const particle = smokeParticles[i];
+                        const angle = seededRandom.next() * Math.PI * 2;
+                        const distance = seededRandom.range(5, 20);
+                        particle.position.set(
+                            Math.cos(angle) * distance,
+                            seededRandom.range(5, 20),
+                            Math.sin(angle) * distance
+                        );
+                        particle.scale.setScalar(seededRandom.range(1, 5));
+                        particle.visible = true;
+                    }
+                }
+            }
+
+            // Lighting: bright from engines
+            directionalLight.intensity = 1.2;
+            ambientLight.intensity = 0.5;
+
+            const engineLight = new THREE.PointLight(0xFF8800, 2, 50);
+            engineLight.position.set(0, -5, 0);
+            scene.add(engineLight);
+        }
+
+        function setupStagingShot(time) {
+            // Camera: beside rocket, high up
+            camera.position.set(10, 50, 30);
+            camera.lookAt(0, 50, 0);
+            camera.fov = 75;
+            camera.updateProjectionMatrix();
+
+            // Position rocket
+            saturnV.position.set(0, 100, 0);
+            scene.add(saturnV);
+
+            // Earth in background
+            earth.position.set(0, -500, -1000);
+            earth.scale.set(10, 10, 10);
+            scene.add(earth);
+
+            // Staging events
+            if (time >= 20 && time < 21) {
+                // First stage engines stop
+                // Would need to animate this
+            }
+
+            if (time >= 21) {
+                // First stage separates
+                const firstStage = saturnV.children[0].clone();
+                firstStage.position.y = 100 - (time - 21) * 20;
+                firstStage.rotation.x = (time - 21) * 0.2;
+                scene.add(firstStage);
+            }
+
+            if (time >= 23) {
+                // Second stage engines light
+                const engineLight = new THREE.PointLight(0xFF8800, 1.5, 100);
+                engineLight.position.set(0, 80, 0);
+                scene.add(engineLight);
+            }
+
+            // Lighting: space
+            directionalLight.intensity = 1.5;
+            ambientLight.intensity = 0.1;
+            scene.background = new THREE.Color(0x000000);
+        }
+
+        function setupCrossingShot(time) {
+            // Camera: following the spacecraft
+            camera.position.set(
+                (time - 27) * 20 - 50,
+                0,
+                50
+            );
+            camera.lookAt((time - 27) * 20 - 50, 0, 0);
+            camera.fov = 75;
+            camera.updateProjectionMatrix();
+
+            // Command module + lunar module
+            const spacecraft = new THREE.Group();
+            const commandModule = saturnV.children.find(c => c.type === 'Mesh' && c.position.y > 100);
+            if (commandModule) spacecraft.add(commandModule.clone());
+            
+            const lm = lunarModule.clone();
+            lm.position.set(0, -3, 0);
+            spacecraft.add(lm);
+            
+            spacecraft.position.set((time - 27) * 20 - 50, 0, 0);
+            scene.add(spacecraft);
+
+            // Earth shrinking
+            earth.position.set((time - 27) * -40 - 500, -200, -1000);
+            earth.scale.set(10 - (time - 27) * 0.5, 10 - (time - 27) * 0.5, 10 - (time - 27) * 0.5);
+            scene.add(earth);
+
+            // Moon growing (not visible yet)
+            moon.position.set((time - 27) * 40 + 1000, 0, -1000);
+            moon.scale.set(0.1 + (time - 27) * 0.05, 0.1 + (time - 27) * 0.05, 0.1 + (time - 27) * 0.05);
+            scene.add(moon);
+
+            // Lighting
+            directionalLight.intensity = 1.5;
+            ambientLight.intensity = 0.1;
+            scene.background = new THREE.Color(0x000000);
+        }
+
+        function setupDescentShot(time, seededRandom) {
+            // Camera: following lunar module down
+            camera.position.set(0, 50 - (time - 36) * 10, 50);
+            camera.lookAt(0, 50 - (time - 36) * 10, 0);
+            camera.fov = 75;
+            camera.updateProjectionMatrix();
+
+            // Lunar module descending
+            lunarModule.position.set(0, 50 - (time - 36) * 10, 0);
+            lunarModule.rotation.x = (time - 36) * 0.05;
+            scene.add(lunarModule);
+
+            // Moon surface
+            const groundGeometry = new THREE.PlaneGeometry(1000, 1000);
+            const groundMaterial = new THREE.MeshStandardMaterial({
+                color: 0x888888,
+                roughness: 0.9
+            });
+            const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+            ground.rotation.x = -Math.PI / 2;
+            ground.position.y = -0.1;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            // Engine light
+            const engineLight = new THREE.PointLight(0xFF8800, 1.5, 100);
+            engineLight.position.set(0, lunarModule.position.y - 2, 0);
+            scene.add(engineLight);
+
+            // Dust from 44s
+            if (time >= 44) {
+                const dustCount = Math.min(300, Math.floor((time - 44) * 50));
+                for (let i = 0; i < dustCount; i++) {
+                    if (i < dustParticles.length) {
+                        const particle = dustParticles[i];
+                        const angle = seededRandom.next() * Math.PI * 2;
+                        const distance = seededRandom.range(5, 30);
+                        particle.position.set(
+                            Math.cos(angle) * distance,
+                            -0.1,
+                            Math.sin(angle) * distance
+                        );
+                        particle.scale.setScalar(seededRandom.range(0.5, 3));
+                        particle.visible = true;
+                    }
+                }
+            }
+
+            // Lighting: harsh sun
+            directionalLight.position.set(0.8, 1, 0.5);
+            directionalLight.intensity = 2;
+            directionalLight.castShadow = true;
+            ambientLight.intensity = 0.2;
+            scene.background = new THREE.Color(0x000000);
+        }
+
+        function setupTranquilityShot(time) {
+            // Camera: circling the lander
+            const angle = (time - 50) * 0.2;
+            camera.position.set(
+                Math.sin(angle) * 30,
+                10,
+                Math.cos(angle) * 30
+            );
+            camera.lookAt(0, 5, 0);
+            camera.fov = 75;
+            camera.updateProjectionMatrix();
+
+            // Lunar module on surface
+            lunarModule.position.set(0, 0, 0);
+            lunarModule.rotation.set(0, 0, 0);
+            scene.add(lunarModule);
+
+            // Flag
+            flag.position.set(3, 0, 2);
+            scene.add(flag);
+
+            // Moon surface
+            const groundGeometry = new THREE.PlaneGeometry(1000, 1000);
+            const groundMaterial = new THREE.MeshStandardMaterial({
+                color: 0x888888,
+                roughness: 0.9
+            });
+            const ground = new THREE.Mesh(groundGeometry, groundMaterial);
+            ground.rotation.x = -Math.PI / 2;
+            ground.position.y = -0.1;
+            ground.receiveShadow = true;
+            scene.add(ground);
+
+            // Earth in sky
+            earth.position.set(0, 50, -200);
+            earth.scale.set(5, 5, 5);
+            scene.add(earth);
+
+            // Lighting: harsh sun
+            directionalLight.position.set(0.8, 1, 0.5);
+            directionalLight.intensity = 2;
+            directionalLight.castShadow = true;
+            ambientLight.intensity = 0.2;
+            scene.background = new THREE.Color(0x000000);
+        }
+
+        function updateAudio(time) {
+            if (!film.audioContext || !film.gainNode) return;
+
+            stopAllOscillators();
+
+            // Pad rumble
+            if (time < 8) {
+                const rumble = playRumble();
+                film.gainNode.gain.value = 0.1;
+            }
+
+            // Liftoff roar
+            if (time >= 8 && time < 18) {
+                const roar = playRoar();
+                film.gainNode.gain.value = Math.min(1, (time - 8) * 0.2);
+                if (time > 14) {
+                    film.gainNode.gain.value *= 1 - ((time - 14) / 4);
+                }
+            }
+
+            // Staging thud
+            if (time >= 21 && time < 21.5) {
+                const thud = playRumble();
+                thud.frequency.setValueAtTime(50, film.audioContext.currentTime);
+                film.gainNode.gain.value = 0.5;
+            }
+
+            // Descent engine hiss
+            if (time >= 36 && time < 48) {
+                const hiss = playHiss();
+                film.gainNode.gain.value = 0.2;
+            }
+
+            // Tranquility chord
+            if (time >= 50) {
+                playChord();
+                film.gainNode.gain.value = 0.1;
+            }
+        }
+
+        // Animation loop
+        function animate() {
+            if (!film.playing) return;
+
+            const now = performance.now() / 1000;
+            const delta = now - film.lastFrameTime;
+            film.lastFrameTime = now;
+
+            film.clock += delta;
+
+            if (film.clock >= 60) {
+                film.clock = 60;
+                film.playing = false;
+                document.getElementById('replayButton').style.display = 'block';
+            }
+
+            updateFilm();
+            requestAnimationFrame(animate);
+        }
+
+        // Event listeners
+        document.getElementById('launchButton').addEventListener('click', () => {
+            document.getElementById('launchButton').style.display = 'none';
+            film.playing = true;
+            film.lastFrameTime = performance.now() / 1000;
+            initAudio();
+            animate();
+        });
+
+        document.getElementById('replayButton').addEventListener('click', () => {
+            film.clock = 0;
+            film.playing = true;
+            film.lastFrameTime = performance.now() / 1000;
+            document.getElementById('replayButton').style.display = 'none';
+            animate();
+        });
+
+        document.getElementById('progressBar').addEventListener('click', (e) => {
+            const rect = e.target.getBoundingClientRect();
+            const clickPos = (e.clientX - rect.left) / rect.width;
+            film.seek(clickPos * 60);
+        });
+
+        // Handle resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            updateLetterbox();
+        });
+
+        function updateLetterbox() {
+            const aspectRatio = 2.39; // Cinematic aspect ratio
+            const containerWidth = window.innerWidth;
+            const containerHeight = window.innerHeight;
+            const containerAspect = containerWidth / containerHeight;
+            
+            let letterboxHeight = 0;
+            if (containerAspect > aspectRatio) {
+                // Window is wider than 2.39:1, add side bars (not needed for this ratio)
+                letterboxHeight = 0;
+            } else {
+                // Window is taller than 2.39:1, add top/bottom bars
+                const targetHeight = containerWidth / aspectRatio;
+                letterboxHeight = (containerHeight - targetHeight) / 2;
+            }
+            
+            document.getElementById('letterbox-top').style.height = letterboxHeight + 'px';
+            document.getElementById('letterbox-bottom').style.height = letterboxHeight + 'px';
+        }
+
+        // Initial render
+        updateLetterbox();
+        updateFilm();
+    </script>
+</body>
+</html>

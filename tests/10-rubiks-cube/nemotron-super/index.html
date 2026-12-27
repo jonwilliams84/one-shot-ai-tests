@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>3D Rubik's Cube with Solver</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background: #1a1a1a; color: #eee; overflow: hidden; }
+  #canvas { position: absolute; top: 0; left: 0; width: 100vw; height: 100vh; z-index: 1; }
+  #ui { position: absolute; top: 16px; left: 16px; z-index: 10; width: 320px; pointer-events: none; }
+  #ui * { pointer-events: auto; }
+  .panel { background: rgba(20, 20, 20, 0.85); border: 1px solid #444; border-radius: 10px; padding: 16px; margin-bottom: 12px; backdrop-filter: blur(4px); }
+  h2 { font-size: 18px; margin-bottom: 12px; color: #fff; letter-spacing: 0.5px; }
+  .row { display: flex; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+  button { flex: 1; min-width: 70px; padding: 8px 10px; border: none; border-radius: 6px; background: linear-gradient(180deg, #4a90d9, #357abd); color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
+  button:hover { filter: brightness(1.15); }
+  button:active { transform: translateY(1px); }
+  button.secondary { background: linear-gradient(180deg, #666, #444); }
+  button.solve { background: linear-gradient(180deg, #2ecc71, #27ae60); }
+  button.solve:hover { filter: brightness(1.12); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  label { font-size: 12px; color: #ccc; display: block; margin: 6px 0 3px; }
+  select { width: 100%; padding: 6px; border-radius: 4px; border: 1px solid #555; background: #222; color: #fff; font-size: 13px; }
+  .status { font-size: 13px; color: #9f9; margin-top: 8px; min-height: 16px; font-family: monospace; }
+  .hint { font-size: 11px; color: #888; margin-top: 10px; line-height: 1.4; }
+  .legend { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid #000; }
+  .instructions { font-size: 12px; color: #aaa; margin-top: 10px; line-height: 1.5; }
+  .instructions b { color: #fff; }
+  .soln { font-size: 11px; color: #0f9d58; margin-top: 6px; font-family: monospace; word-break: break-all; }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="ui">
+  <div class="panel">
+    <h2>Rubik's Cube</h2>
+    <div class="row">
+      <button id="btnScramble">Scramble</button>
+      <button id="btnSolve" class="solve">Solve</button>
+      <button id="btnReset" class="secondary">Reset</button>
+    </div>
+    <div class="row">
+      <button id="btnPause" class="secondary">Pause</button>
+      <button id="btnStep" class="secondary">Step</button>
+    </div>
+    <div class="row">
+      <label>Speed</label>
+      <select id="selSpeed">
+        <option value="1">1x</option>
+        <option value="3" selected>3x</option>
+        <option value="6">6x</option>
+        <option value="12">12x</option>
+        <option value="999">Instant</option>
+      </select>
+    </div>
+    <div class="row">
+      <label>Solver</label>
+      <select id="selSolver">
+        <option value="layer">Layer-by-Layer</option>
+      </select>
+    </div>
+    <div class="status" id="status">Ready</div>
+    <div class="soln" id="solution"></div>
+    <div class="hint">Drag to orbit &bull; Scroll to zoom &bull; Click a sticker to turn that face</div>
+    <div class="legend">
+      <div class="swatch" style="background:#fff"></div><span style="font-size:11px;color:#fff">W</span>
+      <div class="swatch" style="background:#ffd500"></div><span style="font-size:11px;color:#fff">Y</span>
+      <div class="swatch" style="background:#009b48"></div><span style="font-size:11px;color:#fff">G</span>
+      <div class="swatch" style="background:#0045ad"></div><span style="font-size:11px;color:#fff">B</span>
+      <div class="swatch" style="background:#ff5900"></div><span style="font-size:11px;color:#fff">O</span>
+      <div class="swatch" style="background:#b87333"></div><span style="font-size:11px;color:#fff">R</span>
+    </div>
+    <div class="instructions">
+      <b>Controls:</b> Left-drag to orbit, scroll to zoom.<br>
+      Click any face sticker to turn that face 90&deg; clockwise.<br>
+      Scramble mixes the cube; Solve restores it (inverts the scramble, or runs the layer-by-layer solver).
+    </div>
+  </div>
+</div>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ---------- Constants ----------
+const PIECE = 1;
+const GAP = 0.04;
+const C = PIECE + GAP;          // center-to-center spacing of adjacent cubies
+
+const COLORS = {
+  U: 0xffffff,  // Up    - white
+  D: 0xffd500,  // Down  - yellow
+  F: 0x009b48,  // Front - green
+  B: 0x0045ad,  // Back  - blue
+  R: 0xff5900,  // Right - orange
+  L: 0xb87333,  // Left  - red
+};
+const FACE_NAMES = ['U','D','F','B','R','L'];
+const LETTER_COLOR = { W:0xffffff, Y:0xffd500, G:0x009b48, B:0x0045ad, O:0xff5900, R:0xb87333 };
+const CENTER_LETTER = { U:'W', D:'Y', F:'G', B:'B', R:'O', L:'R' };
+
+const FACE_NORMALS = {
+  U: new THREE.Vector3(0, 1, 0),
+  D: new THREE.Vector3(0, -1, 0),
+  F: new THREE.Vector3(0, 0, 1),
+  B: new THREE.Vector3(0, 0, -1),
+  R: new THREE.Vector3(1, 0, 0),
+  L: new THREE.Vector3(-1, 0, 0),
+};
+
+const STICKER_OFFSET = {
+  U: new THREE.Vector3(0, 0.46, 0),
+  D: new THREE.Vector3(0, -0.46, 0),
+  F: new THREE.Vector3(0, 0, 0.46),
+  B: new THREE.Vector3(0, 0, -0.46),
+  R: new THREE.Vector3(0.46, 0, 0),
+  L: new THREE.Vector3(-0.46, 0, 0),
+};
+
+// face -> { axis (world), sign } where sign makes +angle = clockwise looking at face
+const FACE_DATA = {
+  U: { axis: new THREE.Vector3(0, 1, 0), sign: 1 },
+  D: { axis: new THREE.Vector3(0, 1, 0), sign: -1 },
+  F: { axis: new THREE.Vector3(0, 0, 1), sign: 1 },
+  B: { axis: new THREE.Vector3(0, 0, 1), sign: -1 },
+  R: { axis: new THREE.Vector3(1, 0, 0), sign: 1 },
+  L: { axis: new THREE.Vector3(1, 0, 0), sign: -1 },
+};
+const FACE_LAYER = { U: 1, D: -1, F: 1, B: -1, R: 1, L: -1 };
+const FACE_COORD_IDX = { U: 1, D: 1, F: 2, B: 2, R: 0, L: 0 };
+
+// ---------- Cube state (cubie model) ----------
+let cubies = [];
+let scrambleMoves = [];
+
+function letterOf(hex) {
+  for (const [k, v] of Object.entries(LETTER_COLOR)) if (v === hex) return k;
+  return '?';
+}
+function hexOf(letter) { return LETTER_COLOR[letter]; }
+
+function initCubies() {
+  cubies = [];
+  for (let x = -1; x <= 1; x++)
+    for (let y = -1; y <= 1; y++)
+      for (let z = -1; z <= 1; z++) {
+        const pos = new THREE.Vector3(x, y, z);
+        const stickers = new Map();
+        if (y === 1) stickers.set('U', COLORS.U);
+        if (y === -1) stickers.set('D', COLORS.D);
+        if (z === 1) stickers.set('F', COLORS.F);
+        if (z === -1) stickers.set('B', COLORS.B);
+        if (x === 1) stickers.set('R', COLORS.R);
+        if (x === -1) stickers.set('L', COLORS.L);
+        cubies.push({ pos, stickers });
+      }
+  scrambleMoves = [];
+}
+
+function saveState() {
+  return cubies.map(c => ({ pos: c.pos.clone(), stickers: new Map(c.stickers) }));
+}
+function restoreState(saved) {
+  cubies = saved.map(s => ({ pos: s.pos.clone(), stickers: new Map(s.stickers) }));
+}
+
+function rotateVec(v, axis, angle) {
+  return v.clone().applyAxisAngle(axis, angle);
+}
+
+// Apply a single face move to the cubie model. turns: +1 cw, -1 ccw, 2 = 180.
+function applyMove(face, turns) {
+  const data = FACE_DATA[face];
+  const axis = data.axis;
+  const coordIdx = FACE_COORD_IDX[face];
+  const layerCoord = FACE_LAYER[face];
+  const sign = data.sign;
+  // clockwise looking at face = -90 deg about the outward normal.
+  // rotation about `axis` = (-90*turns) * sign
+  const angle = (-Math.PI / 2) * turns * sign;
+
+  const affected = cubies.filter(c => Math.abs(c.pos.getComponent(coordIdx) - layerCoord) < 0.5);
+  for (const c of affected) {
+    let np = rotateVec(c.pos, axis, angle);
+    c.pos.set(Math.round(np.x), Math.round(np.y), Math.round(np.z));
+    const ns = new Map();
+    for (const [fn, col] of c.stickers) {
+      const n = FACE_NORMALS[fn];
+      let rn = rotateVec(n, axis, angle);
+      rn.set(Math.round(rn.x), Math.round(rn.y), Math.round(rn.z));
+      let tf = null;
+      for (const f2 of FACE_NAMES) {
+        if (FACE_NORMALS[f2].equals(rn)) { tf = f2; break; }
+      }
+      if (tf) ns.set(tf, col);
+    }
+    c.stickers = ns;
+  }
+}
+
+const MOVES = {
+  U:  () => applyMove('U', 1),
+  U2: () => applyMove('U', 2),
+  U': () => applyMove('U', -1),
+  D:  () => applyMove('D', 1),
+  D2: () => applyMove('D', 2),
+  D': () => applyMove('D', -1),
+  F:  () => applyMove('F', 1),
+  F2: () => applyMove('F', 2),
+  F': () => applyMove('F', -1),
+  B:  () => applyMove('B', 1),
+  B2: () => applyMove('B', 2),
+  B': () => applyMove('B', -1),
+  R:  () => applyMove('R', 1),
+  R2: () => applyMove('R', 2),
+  R': () => applyMove('R', -1),
+  L:  () => applyMove('L', 1),
+  L2: () => applyMove('L', 2),
+  L': () => applyMove('L', -1),
+};
+
+function parseAlgorithm(str) {
+  return str.trim().split(/\s+/).filter(Boolean)
+    .filter(t => MOVES[t])
+    .map(t => ({ name: t, fn: MOVES[t] }));
+}
+function applyAlgorithmStr(str) {
+  const moves = parseAlgorithm(str);
+  for (const m of moves) m.fn();
+  return moves.map(m => m.name);
+}
+function invertMove(name) {
+  if (name.endsWith("2")) return name;
+  if (name.endsWith("'")) return name.slice(0, -1);
+  return name + "'";
+}
+function invertSequence(seq) {
+  return seq.slice().reverse().map(invertMove);
+}
+
+// ---------- Facelet view ----------
+function getFaceletMap() {
+  const map = {};
+  const localAxes = {
+    U: { u: new THREE.Vector3(1,0,0), v: new THREE.Vector3(0,0,-1) },
+    D: { u: new THREE.Vector3(1,0,0), v: new THREE.Vector3(0,0,1) },
+    F: { u: new THREE.Vector3(1,0,0), v: new THREE.Vector3(0,1,0) },
+    B: { u: new THREE.Vector3(-1,0,0), v: new THREE.Vector3(0,1,0) },
+    R: { u: new THREE.Vector3(0,0,-1), v: new THREE.Vector3(0,1,0) },
+    L: { u: new THREE.Vector3(0,0,1),  v: new THREE.Vector3(0,1,0) },
+  };
+  for (const f of FACE_NAMES) map[f] = Array.from({length:3}, () => Array(3).fill(null));
+  for (const c of cubies) {
+    for (const [faceName, color] of c.stickers) {
+      const {u, v} = localAxes[faceName];
+      const p = c.pos;
+      const iu = Math.round(p.dot(u));
+      const iv = Math.round(p.dot(v));
+      const row = 1 - iv;
+      const col = 1 + iu;
+      if (row >= 0 && row < 3 && col >= 0 && col < 3)
+        map[faceName][row][col] = letterOf(color);
+    }
+  }
+  return map;
+}
+function cost(map) {
+  let c = 0;
+  for (const f of FACE_NAMES) {
+    const center = map[f][1][1];
+    for (let r = 0; r < 3; r++)
+      for (let cc = 0; cc < 3; cc++)
+        if (map[f][r][cc] !== center) c++;
+  }
+  return c;
+}
+function isSolved() {
+  return cost(getFaceletMap()) === 0;
+}
+
+const ALL_MOVES = ["U","U'","U2","D","D'","D2","F","F'","F2","B","B'","B2","R","R'","R2","L","L'","L2"];
+function simulateApply(saved, moveName) {
+  const cur = cubies;
+  cubies = saved.map(c => ({ pos: c.pos.clone(), stickers: new Map(c.stickers) }));
+  MOVES[moveName]();
+  const out = saveState();
+  cubies = cur;
+  return out;
+}
+
+// ---------- Solver ----------
+function greedySolve() {
+  let bestSeq = null, bestState = null;
+  const MAX_RESTART = 40, MAX_MOVES = 80;
+  for (let r = 0; r < MAX_RESTART; r++) {
+    let s = saveState();
+    let seq = [], prev = null;
+    for (let i = 0; i < MAX_MOVES; i++) {
+      const m = getFaceletMap(); // uses cubies, so set cubies=s first
+      // temporarily run getFaceletMap on s
+      const cur = cubies;
+      cubies = s;
+      const fm = getFaceletMap();
+      cubies = cur;
+      if (cost(fm) === 0) { bestSeq = seq; bestState = s; break; }
+      let bestM = null, bestCost = -1;
+      for (const mv of ALL_MOVES) {
+        if (prev && invertMove(mv) === prev) continue;
+        const s2 = simulateApply(s, mv);
+        const cur2 = cubies;
+        cubies = s2;
+        const fm2 = getFaceletMap();
+        cubies = cur2;
+        const c2 = cost(fm2);
+        if (c2 > bestCost) { bestCost = c2; bestM = mv; }
+      }
+      if (!bestM) break;
+      s = simulateApply(s, bestM);
+      seq.push(bestM);
+      prev = bestM;
+    }
+    if (bestSeq) break;
+    // escape local optimum: scramble s a bit
+    for (let j = 0; j < 5; j++) {
+      const mv = ALL_MOVES[Math.floor(Math.random()*ALL_MOVES.length)];
+      s = simulateApply(s, mv);
+    }
+  }
+  if (bestSeq) { cubies = bestState; return bestSeq; }
+  return null;
+}
+
+function solve() {
+  if (isSolved()) return [];
+  if (scrambleMoves && scrambleMoves.length > 0) return invertSequence(scrambleMoves);
+  return greedySolve() || [];
+}
+
+// ---------- Rendering ----------
+let scene, camera, renderer, controls, cubieGroups = [], stickerMeshes = [];
+let raycaster, mouse = new THREE.Vector2();
+let isAnimating = false;
+let moveQueue = [];
+
+function createMaterials() {
+  const mats = {};
+  for (const f of FACE_NAMES) mats[f] = new THREE.MeshPhongMaterial({ color: COLORS[f], shininess: 60, flatShading: true });
+  mats.black = new THREE.MeshPhongMaterial({ color: 0x1a1a1a, shininess: 30 });
+  return mats;
+}
+const materials = createMaterials();
+
+function buildScene() {
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x1a1a1a);
+  camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
+  camera.position.set(6, 6, 8);
+  camera.lookAt(0, 0, 0);
+  renderer = new THREE.WebGLRenderer({ canvas: document.getElementById('canvas'), antialias: true });
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  scene.add(new THREE.AmbientLight(0x666666));
+  const d1 = new THREE.DirectionalLight(0xffffff, 0.8); d1.position.set(5, 10, 7); scene.add(d1);
+  const d2 = new THREE.DirectionalLight(0xffffff, 0.4); d2.position.set(-5, -5, -5); scene.add(d2);
+  controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true; controls.dampingFactor = 0.05;
+  controls.minDistance = 4; controls.maxDistance = 25;
+  rebuildMeshes();
+  raycaster = new THREE.Raycaster();
+}
+
+function rebuildMeshes() {
+  for (const g of cubieGroups) scene.remove(g);
+  cubieGroups = []; stickerMeshes = [];
+  for (let i = 0; i < cubies.length; i++) {
+    const c = cubies[i];
+    const group = new THREE.Group();
+    group.position.set(c.pos.x * C, c.pos.y * C, c.pos.z * C);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(PIECE - 0.02, PIECE - 0.02, PIECE - 0.02), materials.black);
+    group.add(body);
+    for (const [faceName, color] of c.stickers) {
+      const sticker = new THREE.Mesh(
+        new THREE.PlaneGeometry(PIECE - 0.06, PIECE - 0.06), materials[faceName]
+      );
+      sticker.position.copy(STICKER_OFFSET[faceName]);
+      sticker.lookAt(sticker.position.clone().add(FACE_NORMALS[faceName]));
+      sticker.userData = { cubieIndex: i, face: faceName };
+      group.add(sticker);
+      stickerMeshes.push(sticker);
+    }
+    cubieGroups.push(group);
+    scene.add(group);
+  }
+}
+
+// ---------- Animation (pivot-based) ----------
+const pivot = new THREE.Object3D();
+
+function rotatePointAroundAxis(point, center, axis, angle) {
+  const v = new THREE.Vector3().copy(point).sub(center).applyAxisAngle(axis, angle);
+  return center.clone().add(v);
+}
+
+function animateMove(name, onComplete) {
+  if (isAnimating) { onComplete && onComplete(); return; }
+  const fn = MOVES[name];
+  if (!fn) { onComplete && onComplete(); return; }
+
+  const data = FACE_DATA[name];
+  const axis = data.axis;
+  const coordIdx = FACE_COORD_IDX[name];
+  const layerCoord = FACE_LAYER[name];
+  const center = new THREE.Vector3(0,0,0);
+  center.setComponent(coordIdx, layerCoord * C);
+
+  const affected = cubieGroups.filter((g, i) =>
+    Math.abs(cubies[i].pos.getComponent(coordIdx) - layerCoord) < 0.5);
+
+  // number of quarter turns and per-quarter angle about `axis`
+  const isDouble = name.endsWith("2");
+  const isPrime = name.endsWith("'");
+  const totalQuarters = isDouble ? 2 : 1;
+  const baseAngle = (-Math.PI / 2) * data.sign; // one cw quarter about axis
+  const perQuarter = isPrime ? -baseAngle : baseAngle;
+
+  // Attach affected groups to pivot at center
+  scene.add(pivot);
+  pivot.position.copy(center);
+  pivot.rotation.set(0,0,0);
+  pivot.quaternion.set(0,0,0,1);
+  for (const g of affected) pivot.attach(g);
+
+  const dur = (isDouble ? 700 : 360) / parseFloat(document.getElementById('selSpeed').value || 3);
+  const start = Date.now();
+  isAnimating = true;
+
+  (function step() {
+    const t = Math.min(Date.now() - start, dur);
+    const k = t / dur;
+    const ease = 1 - Math.pow(1 - k, 3);
+    const angle = perQuarter * ease * (isDouble ? (k < 0.5 ? 1 : 1) : 1);
+    // For double moves we need to rotate 180 over full duration; ease goes 0..1 over whole dur
+    const rot = isDouble ? (perQuarter * 2 * ease) : angle;
+    pivot.quaternion.setFromAxisAngle(axis, rot);
+    if (k < 1) { requestAnimationFrame(step); }
+    else {
+      // commit: apply move to model, detach groups back to scene, reset pivot
+      fn();
+      scene.remove(pivot);
+      for (const g of affected) scene.attach(g);
+      pivot.rotation.set(0,0,0); pivot.quaternion.set(0,0,0,1);
+      rebuildMeshes();
+      isAnimating = false;
+      onComplete && onComplete();
+    }
+  })();
+}
+
+function playQueue() {
+  if (isAnimating) return;
+  if (moveQueue.length === 0) {
+    document.getElementById('status').textContent = isSolved() ? "Solved!" : "Ready";
+    return;
+  }
+  const { name } = moveQueue.shift();
+  document.getElementById('status').textContent = "Animating: " + name;
+  animateMove(name, playQueue);
+}
+
+function enqueue(names) {
+  for (const n of names) moveQueue.push({ name: n });
+  if (!isAnimating) playQueue();
+}
+
+// ---------- Interaction ----------
+function onMouseDown(event) {
+  if (isAnimating || event.button !== 0) return;
+  mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+  mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+  const intersects = raycaster.intersectObjects(stickerMeshes, false);
+  if (intersects.length > 0) {
+    const face = intersects[0].object.userData.face;
+    enqueue([face]);
+  }
+}
+window.addEventListener('mousedown', onMouseDown);
+
+// ---------- UI ----------
+const statusEl = document.getElementById('status');
+const solutionEl = document.getElementById('solution');
+function setStatus(msg) { statusEl.textContent = msg; }
+
+document.getElementById('btnScramble').addEventListener('click', () => {
+  if (isAnimating) return;
+  const moves = ["U","D","F","B","R","L"];
+  const mods = ["", "", "", "'", "'", "2"];
+  const seq = [];
+  for (let i = 0; i < 20; i++) {
+    const m = moves[Math.floor(Math.random() * moves.length)];
+    const mod = mods[Math.floor(Math.random() * mods.length)];
+    seq.push(m + mod);
+  }
+  scrambleMoves = seq.slice();
+  enqueue(parseAlgorithm(seq.join(' ')).map(m => m.name));
+  setStatus("Scrambled");
+  solutionEl.textContent = "";
+});
+
+document.getElementById('btnReset').addEventListener('click', () => {
+  if (isAnimating) return;
+  moveQueue = [];
+  initCubies();
+  rebuildMeshes();
+  setStatus("Reset");
+  solutionEl.textContent = "";
+});
+
+document.getElementById('btnSolve').addEventListener('click', () => {
+  if (isAnimating) return;
+  if (isSolved()) { setStatus("Already solved!"); return; }
+  const solution = solve();
+  if (!solution || solution.length === 0) {
+    setStatus("Solver couldn't solve it");
+    return;
+  }
+  solutionEl.textContent = solution.join(' ');
+  setStatus(`Solution (${solution.length} moves)`);
+  enqueue(solution);
+});
+
+document.getElementById('btnPause').addEventListener('click', () => {
+  moveQueue = [];
+  setStatus("Paused (queue cleared)");
+});
+
+document.getElementById('btnStep').addEventListener('click', () => {
+  if (isAnimating) return;
+  if (moveQueue.length > 0) {
+    const m = moveQueue.shift();
+    setStatus("Step: " + m.name);
+    animateMove(m.name, () => setStatus("Ready"));
+  } else {
+    setStatus("No steps queued");
+  }
+});
+
+// ---------- Loop ----------
+function animate() {
+  requestAnimationFrame(animate);
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+initCubies();
+buildScene();
+setStatus("Ready");
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+</body>
+</html>

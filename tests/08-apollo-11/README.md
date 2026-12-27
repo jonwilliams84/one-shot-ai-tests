@@ -12,6 +12,14 @@ A 60-second film of the Moon landing, drawn live in the browser.
 | NemoChonk 95B, community server | [page](nemochonk-community/index.html) | by eye | 13 min |  |
 | Qwen4 35B on Seppia, RTX 3090 | [page](qwen-3090/index.html) | by eye | 22 min |  |
 | Qwen4 35B on Seppia, RTX PRO 6000 | [page](qwen-pro-6000/index.html) | by eye | 63 min |  |
+| Gemma 4 31B | [page](gemma-4/index.html) | by eye | 20 min |  |
+| gpt-oss-120b | [page](gpt-oss/index.html) | by eye | 7 min |  |
+| Devstral 2 123B | [page](devstral-2/index.html) | by eye | 21 min | Black screen. |
+| Qwen3.5 122B | [page](qwen3.5/index.html) | by eye | 10 min |  |
+| Qwen3.8 27B | [page](qwen3.8/index.html) | by eye | 90 min |  |
+| Nemotron 3.5 Super 124B | [page](nemotron-super/index.html) | by eye | 9 min |  |
+| Mistral Small 4 119B | [page](mistral-small-4/index.html) | by eye | 3 min | Does not run. |
+| Mistral Medium 3.5 128B | [page](mistral-medium-3.5/index.html) | by eye | 90 min |  |
 
 ## How it is checked
 

@@ -13,6 +13,14 @@ A platform game with floating islands, coins and two levels.
 | NemoChonk 95B, community server | [page](nemochonk-community/index.html) | **26/26** | 10 min |  |
 | Qwen4 35B on Seppia, RTX 3090 | – | nothing made | 75 min | Two goes. The first ran out of time and the server crashed in the second. |
 | Qwen4 35B on Seppia, RTX PRO 6000 | [page](qwen-pro-6000/index.html) | 22/26 | 75 min | The picture only fills part of the screen. |
+| Gemma 4 31B | [page](gemma-4/index.html) | 6/26 | 20 min |  |
+| gpt-oss-120b | [page](gpt-oss/index.html) | 17/26 | 4 min | The best score of these eight, but it only draws blue sky. |
+| Devstral 2 123B | [page](devstral-2/index.html) | 0/26 | 29 min |  |
+| Qwen3.5 122B | [page](qwen3.5/index.html) | 2/26 | 6 min |  |
+| Qwen3.8 27B | – | no page | 52 min |  |
+| Nemotron 3.5 Super 124B | [page](nemotron-super/index.html) | 1/26 | 27 min |  |
+| Mistral Small 4 119B | [page](mistral-small-4/index.html) | 0/26 | 13 min |  |
+| Mistral Medium 3.5 128B | [page](mistral-medium-3.5/index.html) | 2/26 | 75 min |  |
 
 ## How it is checked
 

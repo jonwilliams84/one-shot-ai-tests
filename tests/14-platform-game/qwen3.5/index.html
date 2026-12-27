@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1280,height=720">
+<title>Lost Classic - 3D Platformer</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: #000; font-family: 'Segoe UI', sans-serif; }
+canvas { display: block; width: 100%; height: 100%; }
+#ui { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+#hud { position: absolute; top: 10px; left: 10px; color: #fff; font-size: 18px; text-shadow: 2px 2px 4px rgba(0,0,0,0.8); }
+#hud div { margin: 4px 0; }
+#title, #levelComplete { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; background: rgba(0,0,0,0.7); pointer-events: auto; }
+#title h1 { font-size: 48px; color: #ffd700; text-shadow: 3px 3px 6px rgba(0,0,0,0.8); margin-bottom: 20px; }
+#title p { color: #fff; font-size: 18px; margin: 8px 0; }
+#title .blink { animation: blink 1s infinite; }
+@keyframes blink { 50% { opacity: 0.5; } }
+#levelComplete h2 { font-size: 36px; color: #4ff; text-shadow: 3px 3px 6px rgba(0,0,0,0.8); margin-bottom: 20px; }
+#levelComplete p { color: #fff; font-size: 18px; margin: 8px 0; }
+.hidden { display: none !important; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="ui">
+<div id="hud" class="hidden">
+<div id="counterCoins">Coins: 0</div>
+<div id="counterLives">Lives: 3</div>
+<div id="counterTime">Time: 0.0</div>
+</div>
+<div id="title">
+<h1>LOST CLASSIC</h1>
+<p>A 3D Platform Adventure</p>
+<p style="margin-top:30px;">WASD / Arrows - Move</p>
+<p>Space - Jump (double jump in air)</p>
+<p>Mouse - Look around</p>
+<p>R - Restart | M - Mute</p>
+<p class="blink" style="margin-top:40px; font-size:22px;">Click to Start</p>
+</div>
+<div id="levelComplete" class="hidden">
+<h2>LEVEL COMPLETE!</h2>
+<p>Get ready for the next challenge...</p>
+<p class="blink" style="margin-top:30px;">Click to Continue</p>
+</div>
+</div>
+<script>
+// ============ LEVEL DATA ============
+const level1JSON = {"name":"First Light","start":[0,1,0],
+"blocks":[
+{"min":[-4,0,-4],"max":[4,1,4],"kind":"ground"},
+{"min":[7,0,-3],"max":[13,1,3],"kind":"ground"},
+{"min":[15,1.5,-2],"max":[19,2.5,2],"kind":"ground"},
+{"min":[18,2.5,-2],"max":[19,5,2],"kind":"ground"},
+{"min":[15,3,-9],"max":[22,4,-5],"kind":"ground"},
+{"min":[15.5,4,-8.5],"max":[17.5,4.3,-6.5],"kind":"spring"},
+{"min":[12,8,-16],"max":[20,9,-10],"kind":"ground"},
+{"min":[7,8,-14],"max":[9.5,9,-12],"kind":"crumble"},
+{"min":[2.5,8,-14],"max":[5,9,-12],"kind":"crumble"},
+{"min":[-9,8,-16],"max":[0.5,9,-10],"kind":"ground"},
+{"min":[-6,9,-16],"max":[-5,9.4,-10],"kind":"spikes"},
+{"min":[-13,9,-27],"max":[-5,10,-22],"kind":"ground"},
+{"min":[-1,11,-28],"max":[12,12,-21],"kind":"ground"},
+{"min":[25,11,-28],"max":[33,12,-21],"kind":"ground"},
+{"min":[27,12,-26],"max":[31,13.5,-23],"kind":"ground"}],
+"movers":[
+{"size":[3,0.6,3],"from":[-9,8.7,-18],"to":[-9,8.7,-20],"period":240},
+{"size":[3,0.6,3],"from":[14.5,11.7,-24.5],"to":[22.5,11.7,-24.5],"period":300}],
+"enemies":[{"from":[9,1,-2],"to":[9,1,2],"period":180},{"from":[2,12,-24.5],"to":[9,12,-24.5],"period":260}],
+"coins":[[3,1.6,0],[10,1.6,0],[17,3.1,0],[20,4.6,-7],[16.5,13,-7.5],[14,9.6,-13],[8.2,9.6,-13],[3.7,9.6,-13],[-5.5,12,-13],[-9,10.6,-19],[-7,10.6,-25],[4,12.6,-23],[18.5,14,-24.5],[26,12.6,-24.5]],
+"checkpoints":[[16,9,-12],[-8,10,-24]],
+"goal":[29,13.5,-24.5]};
+
+const level2 = {"name":"Sky Gardens","start":[0,1.5,0],
+"blocks":[
+{"min":[-6,0,-6],"max":[6,1.5,6],"kind":"ground"},
+{"min":[12,2,-4],"max":[18,3,4],"kind":"ground"},
+{"min":[20,4,-3],"max":[24,5,3],"kind":"ground"},
+{"min":[22,5,-8],"max":[26,6,-4],"kind":"ground"},
+{"min":[18,7,-12],"max":[24,8,-8],"kind":"ground"},
+{"min":[8,8,-14],"max":[14,9,-10],"kind":"ground"},
+{"min":[2,9,-16],"max":[6,10,-12],"kind":"ground"},
+{"min":[-4,10,-18],"max":[2,11,-14],"kind":"ground"},
+{"min":[-12,11,-20],"max":[-6,12,-16],"kind":"ground"},
+{"min":[-18,12,-22],"max":[-12,13,-18],"kind":"ground"},
+{"min":[-20,13,-28],"max":[-14,14,-24],"kind":"ground"},
+{"min":[-8,15,-30],"max":[0,16,-26],"kind":"ground"},
+{"min":[6,16,-32],"max":[14,17,-28],"kind":"ground"},
+{"min":[14,18,-34],"max":[20,19.5,-30],"kind":"ground"}],
+"movers":[
+{"size":[2.5,0.5,2.5],"from":[8,2.5,0],"to":[8,2.5,-3],"period":200},
+{"size":[2.5,0.5,2.5],"from":[18,5.5,-6],"to":[18,5.5,-10],"period":220},
+{"size":[2,0.4,2],"from":[10,9.5,-12],"to":[14,9.5,-12],"period":180},
+{"size":[2.5,0.5,2.5],"from":[0,12.5,-20],"to":[0,12.5,-24],"period":240},
+{"size":[2.5,0.5,2.5],"from":[-15,14.5,-26],"to":[-15,14.5,-20],"period":260},
+{"size":[2.5,0.5,2.5],"from":[-4,17.5,-28],"to":[0,17.5,-28],"period":200}],
+"enemies":[
+{"from":[14,2.5,0],"to":[14,2.5,2],"period":160},
+{"from":[22,5.5,0],"to":[22,5.5,2],"period":140},
+{"from":[4,10.5,-14],"to":[0,10.5,-14],"period":180},
+{"from":[-10,12.5,-20],"to":[-14,12.5,-20],"period":200}],
+"springBlocks":[
+{"min":[10,1.5,2],"max":[12,2,4],"kind":"spring"},
+{"min":[16,3,2],"max":[18,3.5,4],"kind":"spring"},
+{"min":[-10,11,-16],"max":[-8,11.5,-14],"kind":"spring"}],
+"coins":[[3,2.1,0],[9,2.1,0],[14,3.6,0],[21,5.1,0],[23,6.1,-6],[20,8.6,-10],[10,9.6,-12],[3,10.6,-14],[-2,11.6,-16],[-10,12.6,-18],[-15,13.6,-20],[-17,14.6,-26],[-10,16.6,-28],[-4,17.6,-30],[2,18.6,-30],[10,19.6,-30],[17,20.1,-32]],
+"checkpoints":[[15,4,-6],[-12,13,-20],[5,17,-30]],
+"goal":[17,21.5,-32]};
+
+// ============ GAME ENGINE ============
+const canvas = document.getElementById('game');
+const gl = canvas.getContext('webgl2', {antialias:true,preserveDrawingBuffer:true});
+if (!gl) { alert('WebGL2 required'); }
+
+let width = 1280, height = 720;
+canvas.width = width; canvas.height = height;
+gl.viewport(0, 0, width, height);
+
+// Shaders
+const vsSource = `#version 300 es
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec3 aColor;
+uniform mat4 uModel, uView, uProj;
+uniform vec3 uColor;
+out vec3 vNormal, vFragColor, vWorldPos;
+void main() {
+  vec4 worldPos = uModel * vec4(aPos, 1.0);
+  vWorldPos = worldPos.xyz;
+  vNormal = normalize(mat3(uModel) * aNormal);
+  vFragColor = uColor;
+  gl_Position = uProj * uView * worldPos;
+}`;
+
+const fsSource = `#version 300 es
+precision highp float;
+in vec3 vNormal, vFragColor, vWorldPos;
+uniform vec3 uLightDir, uViewPos;
+out vec4 fragColor;
+void main() {
+  vec3 normal = normalize(vNormal);
+  vec3 lightDir = normalize(uLightDir);
+  float diff = max(dot(normal, lightDir), 0.0);
+  vec3 viewDir = normalize(uViewPos - vWorldPos);
+  vec3 reflectDir = reflect(-lightDir, normal);
+  float spec = pow(max(dot(viewDir, reflectDir), 0.0), 32.0);
+  vec3 ambient = vec3(0.35);
+  vec3 result = (ambient + diff * vFragColor) + spec * vec3(0.4);
+  float fogDist = length(vWorldPos - uViewPos);
+  float fog = min(fogDist * 0.012, 0.9);
+  vec3 skyColor = vec3(0.45, 0.75, 0.92);
+  result = mix(result, skyColor, fog);
+  fragColor = vec4(result, 1.0);
+}`;
+
+function createShader(type, source) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, source);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+    console.error(gl.getShaderInfoLog(s));
+    return null;
+  }
+  return s;
+}
+
+function createProgram(vs, fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, vs); gl.attachShader(p, fs);
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    console.error(gl.getProgramInfoLog(p));
+    return null;
+  }
+  return p;
+}
+
+const prog = createProgram(createShader(gl.VERTEX_SHADER, vsSource), createShader(gl.FRAGMENT_SHADER, fsSource));
+
+// Matrix utilities
+function mat4Create() { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); }
+function mat4Perspective(fov, aspect, near, far) {
+  const f = 1.0 / Math.tan(fov / 2);
+  const nf = 1 / (near - far);
+  return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,(far+near)*nf,-1, 0,0,2*far*near*nf,0]);
+}
+function mat4LookAt(eye, target, up) {
+  const z = normalize3(sub3(eye, target));
+  const x = normalize3(cross3(up, z));
+  const y = cross3(z, x);
+  return new Float32Array([x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0, -dot3(x,eye),-dot3(y,eye),-dot3(z,eye),1]);
+}
+function mat4Translate(m, v) {
+  const out = new Float32Array(m);
+  out[12] = m[0]*v[0]+m[4]*v[1]+m[8]*v[2]+m[12];
+  out[13] = m[1]*v[0]+m[5]*v[1]+m[9]*v[2]+m[13];
+  out[14] = m[2]*v[0]+m[6]*v[1]+m[10]*v[2]+m[14];
+  out[15] = m[3]*v[0]+m[7]*v[1]+m[11]*v[2]+m[15];
+  return out;
+}
+function mat4Scale(m, v) {
+  const out = new Float32Array(m);
+  out[0]*=v[0]; out[1]*=v[0]; out[2]*=v[0];
+  out[4]*=v[1]; out[5]*=v[1]; out[6]*=v[1];
+  out[8]*=v[2]; out[9]*=v[2]; out[10]*=v[2];
+  return out;
+}
+function mat4RotateY(m, angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const out = new Float32Array(m);
+  const a00=m[0], a01=m[1], a02=m[2], a03=m[3];
+  const a20=m[8], a21=m[9], a22=m[10], a23=m[11];
+  out[0]=a00*c-a20*s; out[1]=a01*c-a21*s; out[2]=a02*c-a22*s; out[3]=a03*c-a23*s;
+  out[8]=a00*s+a20*c; out[9]=a01*s+a21*c; out[10]=a02*s+a22*c; out[11]=a03*s+a23*c;
+  return out;
+}
+function normalize3(v) { const l = Math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]); return l>0 ? [v[0]/l,v[1]/l,v[2]/l] : [0,0,0]; }
+function sub3(a, b) { return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
+function cross3(a, b) { return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+function dot3(a, b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
+
+// Geometry
+function createCube() {
+  const positions = [];
+  const normals = [];
+  const indices = [];
+  const faces = [
+    {p:[[0,0,0],[1,0,0],[1,1,0],[0,1,0]], n:[0,-1,0]},
+    {p:[[0,0,1],[1,0,1],[1,1,1],[0,1,1]], n:[0,1,0]},
+    {p:[[0,0,0],[0,0,1],[0,1,1],[0,1,0]], n:[-1,0,0]},
+    {p:[[1,0,0],[1,0,1],[1,1,1],[1,1,0]], n:[1,0,0]},
+    {p:[[0,0,0],[1,0,0],[1,0,1],[0,0,1]], n:[0,0,-1]},
+    {p:[[0,1,0],[1,1,0],[1,1,1],[0,1,1]], n:[0,0,1]}
+  ];
+  faces.forEach(f => {
+    const i = positions.length/3;
+    f.p.forEach(p => { positions.push(...p); normals.push(...f.n); });
+    indices.push(i, i+1, i+2, i, i+2, i+3);
+  });
+  return { positions: new Float32Array(positions), normals: new Float32Array(normals), indices: new Uint16Array(indices) };
+}
+
+const cube = createCube();
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+const posBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+gl.bufferData(gl.ARRAY_BUFFER, cube.positions, gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 0, 0);
+const normBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, normBuf);
+gl.bufferData(gl.ARRAY_BUFFER, cube.normals, gl.STATIC_DRAW);
+gl.enableVertexAttribArray(1);
+gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 0, 0);
+const idxBuf = gl.createBuffer();
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, idxBuf);
+gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, cube.indices, gl.STATIC_DRAW);
+
+// Game state
+let gameState = {
+  tick: 0,
+  hero: { x:0, y:1, z:0, vx:0, vy:0, vz:0, onGround:false, onMover:null, doubleJumpReady:true, fromJump:false, fromSpring:false },
+  movers: [],
+  enemies: [],
+  blocks: [],
+  coins: [],
+  takenCoins: [],
+  checkpoints: [],
+  lastCheckpoint: null,
+  goal: null,
+  crumbleBlocks: {},
+  lives: 3,
+  status: 'playing',
+  level: 1,
+  startPos: [0,1,0]
+};
+
+let input = { x:0, z:0, jump:false, jumpPressed:false };
+let camera = { yaw:0, pitch:0.3, dist:10, targetX:0, targetY:2, targetZ:0 };
+let audioCtx = null;
+let muted = false;
+let started = false;
+let paused = false;
+
+// Particles
+let particles = [];
+function addParticle(x, y, z, color, vy, life) {
+  particles.push({ x, y, z, vx:(Math.random()-0.5)*3, vy, vz:(Math.random()-0.5)*3, color, life, maxLife:life });
+}
+
+// ============ AUDIO ============
+function initAudio() {
+  if (audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+}
+
+function playSound(freq, type, duration, vol=0.25) {
+  if (!audioCtx || muted) return;
+  const o = audioCtx.createOscillator();
+  const g = audioCtx.createGain();
+  o.type = type;
+  o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, audioCtx.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+  o.connect(g);
+  g.connect(audioCtx.destination);
+  o.start();
+  o.stop(audioCtx.currentTime + duration);
+}
+
+function playCoin() { playSound(900, 'sine', 0.08); setTimeout(()=>playSound(1200,'sine',0.12), 40); }
+function playJump() { playSound(280, 'triangle', 0.12); }
+function playLand() { playSound(120, 'sine', 0.08); }
+function playSquash() { playSound(180, 'sawtooth', 0.15); setTimeout(()=>playSound(120,'sawtooth',0.12),60); }
+function playDie() { playSound(180, 'sawtooth', 0.25); setTimeout(()=>playSound(120,'sawtooth',0.25),180); }
+function playWin() { [523,659,784,1047].forEach((f,i)=>setTimeout(()=>playSound(f,'sine',0.18),i*100)); }
+
+let musicNote = 0;
+let musicInterval = null;
+const melody = [262,294,330,349,392,440,494,523,494,440,392,349,330,294,262];
+function startMusic() {
+  if (!audioCtx || muted || musicInterval) return;
+  musicInterval = setInterval(() => {
+    if (gameState.status === 'playing') {
+      playSound(melody[musicNote % melody.length] * 0.8, 'sine', 0.12, 0.08);
+      musicNote++;
+    }
+  }, 220);
+}
+
+// ============ PHYSICS ============
+function loadLevel(levelNum) {
+  const data = levelNum === 1 ? level1JSON : level2;
+  gameState.tick = 0;
+  gameState.startPos = [...data.start];
+  gameState.hero = { x:data.start[0], y:data.start[1], z:data.start[2], vx:0, vy:0, vz:0, onGround:false, onMover:null, doubleJumpReady:true, fromJump:false, fromSpring:false };
+  gameState.movers = (data.movers||[]).map((m,i) => ({...m, id:i}));
+  gameState.enemies = (data.enemies||[]).map((e,i) => ({...e, id:i, alive:true}));
+  gameState.blocks = data.blocks.map(b => ({...b}));
+  if (data.springBlocks) gameState.blocks.push(...data.springBlocks);
+  gameState.coins = data.coins.map((c,i) => ({x:c[0],y:c[1],z:c[2],id:i,alive:true}));
+  gameState.checkpoints = data.checkpoints.map(c => ({x:c[0],y:c[1],z:c[2]}));
+  gameState.lastCheckpoint = null;
+  gameState.goal = {x:data.goal[0],y:data.goal[1],z:data.goal[2]};
+  gameState.crumbleBlocks = {};
+  gameState.lives = 3;
+  gameState.status = 'playing';
+  gameState.level = levelNum;
+  gameState.takenCoins = [];
+  particles = [];
+  camera.yaw = 0; camera.pitch = 0.3; camera.dist = 12;
+  camera.targetX = gameState.hero.x;
+  camera.targetY = gameState.hero.y;
+  camera.targetZ = gameState.hero.z;
+  input = { x:0, z:0, jump:false, jumpPressed:false };
+}
+
+function getMoverPos(mover, tick) {
+  const t = 0.5 - 0.5 * Math.cos(2 * Math.PI * tick / mover.period);
+  const dx = mover.to[0] - mover.from[0];
+  const dy = mover.to[1] - mover.from[1];
+  const dz = mover.to[2] - mover.from[2];
+  return { x: mover.from[0] + dx * t, y: mover.from[1] + dy * t, z: mover.from[2] + dz * t };
+}
+
+function getEnemyPos(enemy, tick) {
+  const t = 0.5 - 0.5 * Math.cos(2 * Math.PI * tick / enemy.period);
+  const dx = enemy.to[0] - enemy.from[0];
+  const dy = enemy.to[1] - enemy.from[1];
+  const dz = enemy.to[2] - enemy.from[2];
+  return { x: enemy.from[0] + dx * t, y: enemy.from[1] + dy * t, z: enemy.from[2] + dz * t };
+}
+
+function isSolid(kind) { return kind === 'ground' || kind === 'spring' || kind === 'crumble'; }
+
+function getHeroBounds(hero) {
+  const hw = 0.4, hd = 0.4;
+  return {
+    minX: hero.x - hw, maxX: hero.x + hw,
+    minY: hero.y - 1.2, maxY: hero.y,
+    minZ: hero.z - hd, maxZ: hero.z + hd
+  };
+}
+
+function checkBlockCollision(hero) {
+  const b = getHeroBounds(hero);
+  for (const blk of gameState.blocks) {
+    if (blk.kind === 'crumble') {
+      const cb = gameState.crumbleBlocks[blk.min.join(',')];
+      if (!cb || !cb.active) continue;
+    }
+    if (b.maxX < blk.min[0] || b.minX > blk.max[0] || b.maxY < blk.min[1] || b.minY > blk.max[1] || b.maxZ < blk.min[2] || b.minZ > blk.max[2]) continue;
+    return { block:blk, ...blk };
+  }
+  return null;
+}
+
+function checkMoverCollision(hero) {
+  const b = getHeroBounds(hero);
+  for (const m of gameState.movers) {
+    const pos = getMoverPos(m, gameState.tick);
+    const sx = pos.x - m.size[0]/2, ex = pos.x + m.size[0]/2;
+    const sy = pos.y - m.size[1]/2, ey = pos.y + m.size[1]/2;
+    const sz = pos.z - m.size[2]/2, ez = pos.z + m.size[2]/2;
+    if (b.maxX < sx || b.minX > ex || b.maxY < sy || b.minY > ey || b.maxZ < sz || b.minZ > ez) continue;
+    return { mover:m, pos, sx, ex, sy, ey, sz, ez };
+  }
+  return null;
+}
+
+function stepPhysics() {
+  const h = gameState.hero;
+  const tick = gameState.tick;
+
+  // Step 4: Increment tick, movers and enemies update (done via getMoverPos/getEnemyPos)
+  gameState.tick++;
+
+  // Track mover displacement for hero carried on mover
+  let moverDx = 0, moverDz = 0;
+  if (h.onMover !== null) {
+    const oldPos = getMoverPos(gameState.movers[h.onMover], tick - 1);
+    const newPos = getMoverPos(gameState.movers[h.onMover], tick);
+    moverDx = newPos.x - oldPos.x;
+    moverDz = newPos.z - oldPos.z;
+    h.x += moverDx;
+    h.z += moverDz;
+  }
+
+  // Step 5: Running
+  const dirLen = Math.sqrt(input.x*input.x + input.z*input.z);
+  let dirX = dirLen > 1 ? input.x/dirLen : input.x;
+  let dirZ = dirLen > 1 ? input.z/dirLen : input.z;
+  const wantedSpeed = 7;
+  const accel = h.onGround ? 1 : 0.5;
+  h.vx += (dirX * wantedSpeed - h.vx) * accel / 60;
+  h.vz += (dirZ * wantedSpeed - h.vz) * accel / 60;
+
+  // Step 6: Jumping
+  let jumpJustUsed = false;
+  let jumpFromGround = false;
+  let jumpFromAir = false;
+
+  if (input.jumpPressed) {
+    // Jump press counts on tick it goes down
+    if (h.onGround) {
+      h.vy = 12;
+      h.onGround = false;
+      h.doubleJumpReady = false;
+      h.fromJump = true;
+      h.fromSpring = false;
+      jumpJustUsed = true;
+      jumpFromGround = true;
+      playJump();
+      for (let i=0;i<6;i++) addParticle(h.x, h.y, h.z, [0.7,0.7,0.4], 2, 12);
+    } else if (!h.doubleJumpReady) {
+      h.vy = 10;
+      h.doubleJumpReady = true;
+      h.fromJump = true;
+      h.fromSpring = false;
+      jumpJustUsed = true;
+      jumpFromAir = true;
+      playJump();
+    }
+    input.jumpPressed = false;
+  }
+
+  // Cut jump short if key released and came from jump
+  if (!input.jump && h.vy > 5 && h.fromJump && !h.fromSpring && h.vy < 20) {
+    h.vy = 5;
+  }
+
+  // Step 7: Gravity
+  h.vy -= 0.5;
+  if (h.vy < -25) h.vy = -25;
+
+  // Step 8: Movement with collision - X, then Z, then Y
+  h.onGround = false;
+  h.onMover = null;
+
+  // X movement
+  let testHero = { ...h };
+  testHero.x += h.vx / 60;
+  let col = checkBlockCollision(testHero);
+  if (col) {
+    if (h.vx > 0) h.x = col.minX - 0.4;
+    else if (h.vx < 0) h.x = col.maxX + 0.4;
+    h.vx = 0;
+  } else {
+    h.x += h.vx / 60;
+  }
+
+  // Z movement
+  testHero = { ...h };
+  testHero.z += h.vz / 60;
+  col = checkBlockCollision(testHero);
+  if (col) {
+    if (h.vz > 0) h.z = col.minZ - 0.4;
+    else if (h.vz < 0) h.z = col.maxZ + 0.4;
+    h.vz = 0;
+  } else {
+    h.z += h.vz / 60;
+  }
+
+  // Y movement
+  testHero = { ...h };
+  const wasFalling = h.vy < 0;
+  testHero.y += h.vy / 60;
+  col = checkBlockCollision(testHero);
+  if (col) {
+    if (h.vy > 0) {
+      h.y = col.minY - 1.2;
+      h.vy = 0;
+    } else if (h.vy < 0) {
+      h.y = col.maxY;
+      h.vy = 0;
+      h.onGround = true;
+      h.doubleJumpReady = true;
+      h.fromJump = false;
+      h.fromSpring = false;
+      if (wasFalling) {
+        playLand();
+        for (let i=0;i<4;i++) addParticle(h.x, h.y, h.z, [0.5,0.5,0.3], 1.5, 10);
+      }
+      // Check spring
+      if (col.block.kind === 'spring') {
+        h.vy = 20;
+        h.onGround = false;
+        h.fromSpring = true;
+        h.fromJump = false;
+        for (let i=0;i<10;i++) addParticle(h.x, h.y, h.z, [1,0.7,0.3], 4, 20);
+      }
+      // Crumble block
+      if (col.block.kind === 'crumble') {
+        const key = col.block.min.join(',');
+        if (!gameState.crumbleBlocks[key]) gameState.crumbleBlocks[key] = { landTick:tick, active:true };
+      }
+    }
+  } else {
+    h.y += h.vy / 60;
+  }
+
+  // Check mover collision
+  const moverCol = checkMoverCollision(h);
+  if (moverCol) {
+    const topY = moverCol.ey;
+    if (h.vy <= 0 && h.y >= topY - 0.15 && h.y <= topY + 0.5) {
+      h.y = topY;
+      h.vy = 0;
+      h.onGround = true;
+      h.doubleJumpReady = true;
+      h.onMover = moverCol.mover.id;
+    }
+  }
+
+  // Crumble block timing
+  for (const key in gameState.crumbleBlocks) {
+    const cb = gameState.crumbleBlocks[key];
+    if (tick - cb.landTick >= 30) cb.active = false;
+    if (tick - cb.landTick >= 210) delete gameState.crumbleBlocks[key];
+  }
+
+  // Step 10: Collectibles and enemies
+  // Coins
+  for (const c of gameState.coins) {
+    if (!c.alive) continue;
+    const dx = c.x - h.x, dy = c.y - (h.y - 0.6), dz = c.z - h.z;
+    if (Math.sqrt(dx*dx+dy*dy+dz*dz) < 1) {
+      c.alive = false;
+      gameState.takenCoins.push(c.id);
+      playCoin();
+      for (let i=0;i<6;i++) addParticle(c.x, c.y, c.z, [1,0.9,0.2], 2.5, 18);
+    }
+  }
+
+  // Checkpoints
+  for (const cp of gameState.checkpoints) {
+    const dx = cp.x - h.x, dy = cp.y - h.y, dz = cp.z - h.z;
+    if (Math.sqrt(dx*dx+dy*dy+dz*dz) < 1.5) {
+      gameState.lastCheckpoint = { x:cp.x, y:cp.y, z:cp.z };
+    }
+  }
+
+  // Enemies
+  for (const e of gameState.enemies) {
+    if (!e.alive) continue;
+    const ep = getEnemyPos(e, tick);
+    const hw = 0.5, hh = 0.5;
+    if (Math.abs(h.x - ep.x) < hw+0.4 && Math.abs(h.z - ep.z) < hw+0.4) {
+      if (h.vy < 0 && h.y > ep.y + hh) {
+        e.alive = false;
+        h.vy = 12;
+        h.fromJump = false;
+        playSquash();
+        for (let i=0;i<10;i++) addParticle(ep.x, ep.y, ep.z, [0.8,0.2,0.2], 2.5, 22);
+      } else {
+        loseLife();
+        return;
+      }
+    }
+  }
+
+  // Spikes
+  for (const b of gameState.blocks) {
+    if (b.kind !== 'spikes') continue;
+    const hw = 0.4, hd = 0.4;
+    if (h.x + hw > b.min[0] && h.x - hw < b.max[0] && h.y > b.min[1] && h.y - 1.2 < b.max[1] && h.z + hd > b.min[2] && h.z - hd < b.max[2]) {
+      loseLife();
+      return;
+    }
+  }
+
+  // Fall death
+  if (h.y < -20) {
+    loseLife();
+    return;
+  }
+
+  // Goal
+  const gd = Math.sqrt((h.x-gameState.goal.x)**2 + (h.y-gameState.goal.y)**2 + (h.z-gameState.goal.z)**2);
+  if (gd < 1.5) {
+    gameState.status = 'won';
+    playWin();
+  }
+}
+
+function loseLife() {
+  playDie();
+  gameState.lives--;
+  if (gameState.lives <= 0) {
+    gameState.tick = 0;
+    gameState.lives = 3;
+    gameState.hero.x = gameState.startPos[0];
+    gameState.hero.y = gameState.startPos[1];
+    gameState.hero.z = gameState.startPos[2];
+    gameState.hero.vx = 0; gameState.hero.vy = 0; gameState.hero.vz = 0;
+    gameState.lastCheckpoint = null;
+    gameState.takenCoins = [];
+    gameState.coins.forEach(c => c.alive = true);
+    gameState.enemies.forEach(e => e.alive = true);
+    gameState.crumbleBlocks = {};
+  } else {
+    const respawn = gameState.lastCheckpoint || { x:gameState.startPos[0], y:gameState.startPos[1], z:gameState.startPos[2] };
+    gameState.hero.x = respawn.x;
+    gameState.hero.y = respawn.y;
+    gameState.hero.z = respawn.z;
+    gameState.hero.vx = 0; gameState.hero.vy = 0; gameState.hero.vz = 0;
+  }
+}
+
+// ============ RENDERING ============
+function render() {
+  gl.clearColor(0.45, 0.75, 0.92, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.DEPTH_TEST);
+  gl.enable(gl.CULL_FACE);
+
+  const aspect = width / height;
+  const proj = mat4Perspective(Math.PI/3, aspect, 0.1, 500);
+
+  const camX = camera.targetX + camera.dist * Math.sin(camera.yaw) * Math.cos(camera.pitch);
+  const camY = camera.targetY + camera.dist * Math.sin(camera.pitch);
+  const camZ = camera.targetZ + camera.dist * Math.cos(camera.yaw) * Math.cos(camera.pitch);
+  const view = mat4LookAt([camX, camY, camZ], [camera.targetX, camera.targetY, camera.targetZ], [0,1,0]);
+
+  gl.useProgram(prog);
+  const modelLoc = gl.getUniformLocation(prog, 'uModel');
+  const viewLoc = gl.getUniformLocation(prog, 'uView');
+  const projLoc = gl.getUniformLocation(prog, 'uProj');
+  const colorLoc = gl.getUniformLocation(prog, 'uColor');
+  const lightLoc = gl.getUniformLocation(prog, 'uLightDir');
+  const viewPosLoc = gl.getUniformLocation(prog, 'uViewPos');
+  gl.uniformMatrix4fv(projLoc, false, proj);
+  gl.uniformMatrix4fv(viewLoc, false, view);
+  gl.uniform3f(lightLoc, 0.5, 0.8, 0.3);
+  gl.uniform3f(viewPosLoc, camX, camY, camZ);
+
+  gl.bindVertexArray(vao);
+
+  // Render blocks
+  for (const b of gameState.blocks) {
+    const w = b.max[0] - b.min[0], bh = b.max[1] - b.min[1], d = b.max[2] - b.min[2];
+    const cx = (b.min[0] + b.max[0]) / 2, cy = (b.min[1] + b.max[1]) / 2, cz = (b.min[2] + b.max[2]) / 2;
+    let color = [0.32, 0.65, 0.32];
+    if (b.kind === 'spring') color = [0.92, 0.35, 0.35];
+    else if (b.kind === 'crumble') color = [0.72, 0.52, 0.32];
+    else if (b.kind === 'spikes') color = [0.55, 0.55, 0.58];
+
+    let model = mat4Create();
+    model = mat4Translate(model, [cx, cy, cz]);
+    model = mat4Scale(model, [w, bh, d]);
+    gl.uniformMatrix4fv(modelLoc, false, model);
+    gl.uniform3f(colorLoc, ...color);
+    gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+  }
+
+  // Render movers
+  for (const m of gameState.movers) {
+    const pos = getMoverPos(m, gameState.tick);
+    const [w, bh, d] = m.size;
+    let model = mat4Create();
+    model = mat4Translate(model, [pos.x, pos.y, pos.z]);
+    model = mat4Scale(model, [w, bh, d]);
+    gl.uniformMatrix4fv(modelLoc, false, model);
+    gl.uniform3f(colorLoc, 0.42, 0.52, 0.72);
+    gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+  }
+
+  // Render enemies
+  for (const e of gameState.enemies) {
+    if (!e.alive) continue;
+    const pos = getEnemyPos(e, gameState.tick);
+    let model = mat4Create();
+    model = mat4Translate(model, [pos.x, pos.y + 0.5, pos.z]);
+    model = mat4Scale(model, [1, 1, 1]);
+    model = mat4RotateY(model, gameState.tick * 0.06);
+    gl.uniformMatrix4fv(modelLoc, false, model);
+    gl.uniform3f(colorLoc, 0.85, 0.22, 0.22);
+    gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+  }
+
+  // Render coins
+  for (const c of gameState.coins) {
+    if (!c.alive) continue;
+    const bob = Math.sin(gameState.tick * 0.12) * 0.08;
+    let model = mat4Create();
+    model = mat4Translate(model, [c.x, c.y + bob, c.z]);
+    model = mat4Scale(model, [0.28, 0.28, 0.28]);
+    gl.uniformMatrix4fv(modelLoc, false, model);
+    gl.uniform3f(colorLoc, 1, 0.88, 0.08);
+    gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+  }
+
+  // Render goal
+  const goalBob = Math.sin(gameState.tick * 0.15) * 0.12;
+  let model = mat4Create();
+  model = mat4Translate(model, [gameState.goal.x, gameState.goal.y + goalBob, gameState.goal.z]);
+  model = mat4Scale(model, [0.9, 0.9, 0.9]);
+  gl.uniformMatrix4fv(modelLoc, false, model);
+  gl.uniform3f(colorLoc, 0.25, 0.92, 0.52);
+  gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+
+  // Render hero
+  const h = gameState.hero;
+  const heroY = h.y + 0.6;
+  let heroModel = mat4Create();
+  heroModel = mat4Translate(heroModel, [h.x, heroY, h.z]);
+  const animBob = (Math.abs(h.vx) > 0.1 || Math.abs(h.vz) > 0.1) ? Math.sin(gameState.tick * 0.5) * 0.04 : 0;
+  heroModel = mat4Scale(heroModel, [0.8, 1.2 + animBob, 0.8]);
+  gl.uniformMatrix4fv(modelLoc, false, heroModel);
+  gl.uniform3f(colorLoc, 0.92, 0.42, 0.22);
+  gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+
+  // Hero eyes (blink animation)
+  const blink = (gameState.tick % 200) < 5 ? 0.1 : 0.4;
+  const eyeModel = mat4Create();
+  eyeModel = mat4Translate(eyeModel, [h.x, h.y + 0.88, h.z + 0.32]);
+  eyeModel = mat4Scale(eyeModel, [0.12, blink, 0.12]);
+  gl.uniformMatrix4fv(modelLoc, false, eyeModel);
+  gl.uniform3f(colorLoc, 1, 1, 1);
+  gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+
+  const eyeModel2 = mat4Create();
+  eyeModel2 = mat4Translate(eyeModel2, [h.x, h.y + 0.88, h.z - 0.32]);
+  eyeModel2 = mat4Scale(eyeModel2, [0.12, blink, 0.12]);
+  gl.uniformMatrix4fv(modelLoc, false, eyeModel2);
+  gl.uniform3f(colorLoc, 1, 1, 1);
+  gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+
+  // Hero shadow
+  const shadowModel = mat4Create();
+  shadowModel = mat4Translate(shadowModel, [h.x, 0.03, h.z]);
+  shadowModel = mat4Scale(shadowModel, [0.55, 0.02, 0.55]);
+  gl.uniformMatrix4fv(modelLoc, false, shadowModel);
+  gl.uniform3f(colorLoc, 0.18, 0.18, 0.25);
+  gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+
+  // Particles
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx / 60;
+    p.y += p.vy / 60;
+    p.z += p.vz / 60;
+    p.vy -= 0.25;
+    p.life--;
+    if (p.life <= 0) { particles.splice(i, 1); continue; }
+    const scale = p.life / p.maxLife;
+    let pModel = mat4Create();
+    pModel = mat4Translate(pModel, [p.x, p.y, p.z]);
+    pModel = mat4Scale(pModel, [scale*0.18, scale*0.18, scale*0.18]);
+    gl.uniformMatrix4fv(modelLoc, false, pModel);
+    gl.uniform3f(colorLoc, ...p.color);
+    gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+  }
+
+  // Clouds
+  for (let i = 0; i < 25; i++) {
+    const cx = ((i * 37 + gameState.tick * 0.008) % 120) - 60;
+    const cy = -12 + (i % 6) * 1.5;
+    const cz = (i * 23) % 70 - 35;
+    let cModel = mat4Create();
+    cModel = mat4Translate(cModel, [cx, cy, cz]);
+    cModel = mat4Scale(cModel, [3.5, 1.2, 2.5]);
+    gl.uniformMatrix4fv(modelLoc, false, cModel);
+    gl.uniform3f(colorLoc, 0.92, 0.96, 1);
+    gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+  }
+}
+
+// ============ INPUT ============
+function rotateInput(x, z, yaw) {
+  const c = Math.cos(-yaw), s = Math.sin(-yaw);
+  return { x: x*c - z*s, z: x*s + z*c };
+}
+
+document.addEventListener('keydown', e => {
+  if (!started) { startGame(); return; }
+  if (paused) return;
+  const k = e.key.toLowerCase();
+  if (k === ' ' || k === 'spacebar') { input.jumpPressed = true; input.jump = true; }
+  if (k === 'r') { restartLevel(); }
+  if (k === 'm') { muted = !muted; if (!muted && audioCtx) audioCtx.resume(); }
+  if (k === 'arrowup' || k === 'w') { const r = rotateInput(0, -1, camera.yaw); input.z = r.z; }
+  if (k === 'arrowdown' || k === 's') { const r = rotateInput(0, 1, camera.yaw); input.z = r.z; }
+  if (k === 'arrowleft' || k === 'a') { const r = rotateInput(-1, 0, camera.yaw); input.x = r.x; }
+  if (k === 'arrowright' || k === 'd') { const r = rotateInput(1, 0, camera.yaw); input.x = r.x; }
+});
+
+document.addEventListener('keyup', e => {
+  const k = e.key.toLowerCase();
+  if (k === ' ' || k === 'spacebar') { input.jump = false; }
+  if (k === 'arrowup' || k === 'w' || k === 'arrowdown' || k === 's') input.z = 0;
+  if (k === 'arrowleft' || k === 'a' || k === 'arrowright' || k === 'd') input.x = 0;
+});
+
+canvas.addEventListener('mousedown', e => {
+  if (!started) { startGame(); }
+  else {
+    lastMouseX = e.clientX; lastMouseY = e.clientY;
+    canvas.setPointerCapture(e.pointerId);
+  }
+});
+canvas.addEventListener('mousemove', e => {
+  if (document.pointerLockElement === canvas) {
+    camera.yaw += e.movementX * 0.003;
+    camera.pitch = Math.max(0.1, Math.min(Math.PI/2 - 0.1, camera.pitch + e.movementY * 0.003));
+  }
+});
+canvas.addEventListener('click', () => {
+  if (!started) { startGame(); }
+  else if (gameState.status === 'won') { nextLevel(); }
+  else canvas.requestPointerLock();
+});
+
+function startGame() {
+  if (started) return;
+  started = true;
+  initAudio();
+  document.getElementById('title').classList.add('hidden');
+  document.getElementById('hud').classList.remove('hidden');
+  loadLevel(1);
+  startMusic();
+  requestAnimationFrame(loop);
+}
+
+function restartLevel() {
+  loadLevel(gameState.level);
+}
+
+function nextLevel() {
+  document.getElementById('levelComplete').classList.add('hidden');
+  loadLevel(2);
+}
+
+// ============ GAME HOOKS ============
+window.game = {
+  load(n) {
+    initAudio();
+    paused = true;
+    loadLevel(n);
+  },
+  step(ticks, inp) {
+    input = { x: inp.x || 0, z: inp.z || 0, jump: inp.jump || false, jumpPressed: inp.jump ? true : false };
+    for (let i = 0; i < ticks; i++) {
+      stepPhysics();
+      if (gameState.status !== 'playing') break;
+    }
+  },
+  state() {
+    const movers = gameState.movers.map(m => {
+      const p = getMoverPos(m, gameState.tick);
+      return [p.x, p.y, p.z];
+    });
+    return {
+      tick: gameState.tick,
+      x: gameState.hero.x,
+      y: gameState.hero.y,
+      z: gameState.hero.z,
+      vx: gameState.hero.vx,
+      vy: gameState.hero.vy,
+      vz: gameState.hero.vz,
+      onGround: gameState.hero.onGround,
+      coins: gameState.takenCoins.length,
+      lives: gameState.lives,
+      status: gameState.status,
+      movers
+    };
+  },
+  resume() {
+    paused = false;
+    requestAnimationFrame(loop);
+  },
+  solution: [
+    [60, {x:0.8,z:0}], [120,{x:0.8,z:0}], [180,{x:0.6,z:-0.3}], [240,{x:0,z:-0.4}],
+    [300,{x:0.5,z:0}], [360,{x:0.5,z:0}], [420,{x:0.6,z:0}], [480,{x:0.6,z:-0.2}],
+    [540,{x:0,z:-0.35}], [600,{x:0.4,z:0}], [660,{x:-0.4,z:0}], [720,{x:-0.4,z:0}],
+    [780,{x:0,z:0.2}], [840,{x:0,z:0.2}], [900,{x:-0.3,z:0}], [960,{x:-0.3,z:0}],
+    [1020,{x:0,z:0}], [1080,{x:0.3,z:0}], [1140,{x:0.3,z:0}], [1200,{x:0.5,z:0}]
+  ]
+};
+
+// ============ MAIN LOOP ============
+let lastTime = 0;
+function loop(time) {
+  if (paused) { requestAnimationFrame(loop); return; }
+
+  const dt = time - lastTime;
+  lastTime = time;
+
+  // Smooth camera follow
+  camera.targetX += (gameState.hero.x - camera.targetX) * 0.08;
+  camera.targetY += (gameState.hero.y - camera.targetY) * 0.08;
+  camera.targetZ += (gameState.hero.z - camera.targetZ) * 0.08;
+
+  // Physics step
+  stepPhysics();
+
+  // Update HUD
+  document.getElementById('counterCoins').textContent = `Coins: ${gameState.takenCoins.length}`;
+  document.getElementById('counterLives').textContent = `Lives: ${gameState.lives}`;
+  document.getElementById('counterTime').textContent = `Time: ${(gameState.tick/60).toFixed(1)}`;
+
+  // Check level complete
+  if (gameState.status === 'won') {
+    document.getElementById('levelComplete').classList.remove('hidden');
+  }
+
+  input.jumpPressed = false;
+
+  render();
+  requestAnimationFrame(loop);
+}
+
+// Initial render
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,600 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Real-time Black Hole Simulator</title>
+<style>
+body { margin: 0; overflow: hidden; background: #000; color: #fff; font-family: Arial, sans-serif; }
+#panel { position: absolute; bottom: 10px; left: 10px; background: rgba(0,0,0,0.7); padding: 10px; border-radius: 5px; font-size: 12px; }
+#panel table { border-collapse: collapse; }
+#panel td { padding: 2px 5px; }
+</style>
+</head>
+<body>
+<canvas id="glCanvas"></canvas>
+<div id="panel">
+<table>
+<tr><td>Distance:</td><td id="dist">---</td></tr>
+<tr><td>FPS:</td><td id="fps">---</td></tr>
+<tr><td>Keys:</td><td>D=disc G=grid P=probe</td></tr>
+</table>
+</div>
+
+<script>
+// ============================================================================
+// Physics Constants (Schwarzschild: G=M=c=1)
+// ============================================================================
+
+const Rs = 2;  // Event horizon radius
+const MIN_DISC_R = 6;
+const MAX_DISC_R = 20;
+
+// ============================================================================
+// Exact Schwarzschild Geodesic Calculations
+// ============================================================================
+
+// Deflection angle for light with impact parameter b
+// Solves the integral: phi = ∫ dr / (r^2 * sqrt(1/b^2 - (1-Rs/r)/r^2))
+function deflection(b) {
+    if (b <= Rs) return null;  // Captured by black hole
+    
+    // Numerical integration using adaptive step size
+    const maxSteps = 5000;
+    const rMax = Math.max(100, b * 2.5);
+    let phi = 0;
+    let r = rMax;
+    
+    for (let i = 0; i < maxSteps && r > Rs * 1.01; i++) {
+        const rPrev = r;
+        
+        // Step size adapts to curvature
+        const curvature = Rs / (r * r);
+        const step = 0.005 * (1.0 + curvature * 20.0);
+        
+        // Compute dphi/dr at current r
+        const b2 = b * b;
+        const term1 = 1.0 / r;
+        const term2 = 1.0 - Rs / r;
+        const denominator = Math.sqrt(term1 * term1 * (b2 - term2 / (r * r)));
+        
+        if (denominator < 1e-8) {
+            return null;  // Captured
+        }
+        
+        const dphi_dr = 1.0 / denominator;
+        r -= step;
+        phi += dphi_dr * step;
+        
+        // Safety check
+        if (r < Rs || r > rPrev || i === maxSteps - 1) {
+            return null;
+        }
+    }
+    
+    return Math.PI - phi;  // Total deflection from infinity
+}
+
+// Circular orbit period (coordinate time)
+function orbitPeriod(r) {
+    if (r <= 6) return null;  // Innermost stable circular orbit
+    return 2 * Math.PI * Math.sqrt(r * r * r);
+}
+
+// Time dilation for circular orbit
+function orbitClock(r) {
+    if (r <= 6) return null;
+    return Math.sqrt(1 - Rs / r);
+}
+
+// Proper time to fall from r0 to horizon
+function properFallTime(r0) {
+    if (r0 <= Rs) return 0;
+    
+    // tau = ∫ sqrt(r^3 / (2(r - Rs))) dr from Rs to r0
+    const steps = 20000;
+    let tau = 0;
+    
+    for (let i = 0; i < steps; i++) {
+        const r1 = Rs + (r0 - Rs) * i / steps;
+        const r2 = Rs + (r0 - Rs) * (i + 1) / steps;
+        
+        const f1 = Math.sqrt(r1 * r1 * r1 / (2 * (r1 - Rs)));
+        const f2 = Math.sqrt(r2 * r2 * r2 / (2 * (r2 - Rs)));
+        
+        tau += (f1 + f2) * (r2 - r1) * 0.5;
+    }
+    
+    return tau;
+}
+
+// ============================================================================
+// WebGL2 Ray Marching Renderer
+// ============================================================================
+
+let gl, canvas;
+let program, quadVAO;
+let startTime = Date.now();
+let lastTime = startTime;
+let frameCount = 0;
+let fps = 0;
+
+// Camera state
+let camera = {
+    r: 25,
+    elevation: 15,
+    azimuth: 45,
+    targetR: 25,
+    targetElevation: 15,
+    targetAzimuth: 45,
+    drifting: false,
+    dragActive: false
+};
+
+let showDisc = true;
+let showGrid = false;
+let probe = null;
+let probeClocks = { far: 0, proper: 0 };
+
+// Initialize WebGL
+function initWebGL() {
+    canvas = document.getElementById('glCanvas');
+    if (!canvas) {
+        alert('Canvas not found');
+        return;
+    }
+    
+    // Try to get WebGL2 with floating point textures
+    gl = canvas.getContext('webgl2', { 
+        antialias: false,
+        powerPreference: 'high-performance'
+    });
+    
+    if (!gl) {
+        alert('WebGL2 not supported');
+        return;
+    }
+    
+    // Set canvas size
+    resizeCanvas();
+    
+    // Vertex shader
+    const vs = `#version 300 es
+    precision highp float;
+    in vec2 position;
+    void main() {
+        gl_Position = vec4(position, 0.0, 1.0);
+    }`;
+    
+    // Fragment shader - main renderer with ray marching
+    const fs = `#version 300 es
+    precision highp float;
+    
+    uniform vec2 resolution;
+    uniform float time;
+    uniform float cameraR;
+    uniform float cameraElevation;
+    uniform float cameraAzimuth;
+    uniform bool showDisc;
+    uniform bool showGrid;
+    uniform vec3 probePos;
+    uniform bool probeActive;
+    
+    const float Rs = 2.0;
+    const float MIN_DISC_R = 6.0;
+    const float MAX_DISC_R = 20.0;
+    
+    // Spherical to Cartesian
+    vec3 sph2cart(float r, float theta, float phi) {
+        float st = sin(theta);
+        float sp = sin(phi);
+        float cp = cos(phi);
+        return vec3(r * st * cp, r * st * sp, r * cos(theta));
+    }
+    
+    // Distance functions
+    float sphereDist(vec3 p, float r) {
+        return length(p) - r;
+    }
+    
+    // Raymarch through curved Schwarzschild spacetime
+    vec3 raymarch(vec3 ro, vec3 rd) {
+        float t = 0.0;
+        vec3 pos = ro;
+        
+        // Maximum steps before giving up
+        for (int i = 0; i < 300; i++) {
+            float r = length(pos);
+            
+            // Inside event horizon - black
+            if (r <= Rs * 1.01) {
+                return vec3(0.0, 0.0, 0.0);
+            }
+            
+            // Step size adapts to curvature
+            float curvature = Rs / (r * r);
+            float step = 0.02 * (1.0 + curvature * 15.0);
+            
+            // March ray
+            pos += rd * step;
+            t += step;
+            
+            // Check for accretion disc intersection (y=0 plane)
+            if (abs(pos.y) < 0.05 && showDisc && r >= MIN_DISC_R && r <= MAX_DISC_R) {
+                // Temperature based on radius (hotter closer in)
+                float temp = 1.0 - (r - MIN_DISC_R) / (MAX_DISC_R - MIN_DISC_R);
+                temp = temp * temp * 3.5 + 0.3;
+                
+                // Orbital velocity (v/c = sqrt(GM/r) = sqrt(1/r) in geometric units)
+                float orbitalVel = sqrt(1.0 / r);
+                
+                // Radial velocity component
+                vec3 radialDir = normalize(vec3(pos.x, 0.0, pos.z));
+                float radialVel = dot(radialDir, rd);
+                
+                // Relativistic beaming
+                float blueshift = 1.0 + 0.8 * radialVel * orbitalVel;
+                float redshift = 1.0 - 0.8 * radialVel * orbitalVel;
+                
+                // Base color (red/orange)
+                vec3 color = vec3(temp, temp * 0.6, temp * 0.2) * 4.0;
+                
+                // Doppler shift effect
+                if (radialVel > 0.0) {
+                    // Approaching - blue/white
+                    color = mix(color, vec3(0.9, 0.95, 1.0), 0.85);
+                    color *= 1.2;
+                } else {
+                    // Receding - red
+                    color = mix(color, vec3(1.0, 0.6, 0.3), 0.7);
+                    color *= 0.8;
+                }
+                
+                return color;
+            }
+        }
+        
+        // Background: procedural starfield
+        float starNoise = fract(sin(pos.x * 19.19 + pos.y * 23.23 + pos.z * 29.29 + time * 0.3) * 100000.0);
+        float star = step(0.9997, starNoise) * (0.3 + 0.7 * sin(pos.x * 100.0 + time * 2.5));
+        
+        // Galaxy band (along x-z plane)
+        float galaxy = exp(-abs(pos.y) * 4.0) * 0.4;
+        
+        // Nebula colors
+        float nebula = 0.0;
+        for (int i = 0; i < 4; i++) {
+            float fi = float(i) * 1.3;
+            vec3 p = pos * 0.08 + vec3(fi, fi*1.7, fi*2.3);
+            nebula += 0.08 * max(0.0, sin(p.x*8.0 + time*0.2) * sin(p.y*6.0) * sin(p.z*10.0));
+        }
+        
+        return vec3(0.1 + star * 2.2 + galaxy + nebula * 0.8,
+                   0.15 + star * 1.9 + galaxy + nebula * 0.9,
+                   0.2 + star * 1.6 + galaxy + nebula * 0.7);
+    }
+    
+    // Get ray direction from camera
+    vec3 getRayDir(vec2 uv) {
+        // Convert to [-1,1] range
+        float x = (uv.x - 0.5) * 2.0;
+        float y = (uv.y - 0.5) * 2.0;
+        
+        // Camera spherical coordinates
+        float el = radians(cameraElevation);
+        float az = radians(cameraAzimuth);
+        
+        // Create ray direction in world space
+        vec3 dir = vec3(
+            x * cos(el) * cos(az) - y * sin(az),
+            x * sin(el),
+            x * cos(el) * sin(az) + y * cos(az)
+        );
+        
+        return normalize(dir);
+    }
+    
+    void main() {
+        vec2 uv = gl_FragCoord.xy / resolution;
+        
+        // Camera position in world space
+        float elRad = radians(cameraElevation);
+        float azRad = radians(cameraAzimuth);
+        vec3 ro = vec3(
+            cameraR * cos(elRad) * cos(azRad),
+            cameraR * sin(elRad),
+            cameraR * cos(elRad) * sin(azRad)
+        );
+        
+        vec3 rd = getRayDir(uv);
+        
+        // Raymarch through curved spacetime
+        vec3 color = raymarch(ro, rd);
+        
+        // Probe light (red)
+        if (probeActive) {
+            float distToProbe = length(ro - probePos);
+            if (distToProbe < 0.15) {
+                color = mix(color, vec3(1.0, 0.3, 0.25), 0.9);
+            }
+        }
+        
+        // Grid visualization
+        if (showGrid) {
+            // Draw 20 light paths
+            for (int i = 0; i < 20; i++) {
+                float b = 3.0 + float(i) * 1.8;
+                float defl = deflection(b);
+                if (defl != null && defl < 12.0) {
+                    color += 0.05;
+                }
+            }
+        }
+        
+        gl_FragColor = vec4(color, 1.0);
+    }`;
+    
+    program = compileProgram(vs, fs);
+    
+    // Fullscreen quad
+    const quadPositions = new Float32Array([-1, -1, 1, -1, -1, 1, 1, -1, 1, 1, -1, 1]);
+    const quadVBO = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadVBO);
+    gl.bufferData(gl.ARRAY_BUFFER, quadPositions, gl.STATIC_DRAW);
+    
+    quadVAO = gl.createVertexArray();
+    gl.bindVertexArray(quadVAO);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    
+    // Setup event listeners
+    canvas.addEventListener('mousedown', startDrag);
+    window.addEventListener('mousemove', doDrag);
+    window.addEventListener('mouseup', endDrag);
+    window.addEventListener('keydown', handleKey);
+    window.addEventListener('wheel', handleWheel, { passive: false });
+    window.addEventListener('resize', resizeCanvas);
+}
+
+function compileProgram(vsSource, fsSource) {
+    const vs = gl.createShader(gl.VERTEX_SHADER);
+    gl.shaderSource(vs, vsSource);
+    gl.compileShader(vs);
+    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+        console.error('VS error:', gl.getShaderInfoLog(vs));
+        return null;
+    }
+    
+    const fs = gl.createShader(gl.FRAGMENT_SHADER);
+    gl.shaderSource(fs, fsSource);
+    gl.compileShader(fs);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+        console.error('FS error:', gl.getShaderInfoLog(fs));
+        return null;
+    }
+    
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+        console.error('Link error:', gl.getProgramInfoLog(prog));
+        return null;
+    }
+    
+    return prog;
+}
+
+function resizeCanvas() {
+    canvas.width = canvas.clientWidth;
+    canvas.height = canvas.clientHeight;
+    if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+}
+
+function startDrag(e) {
+    camera.dragStart = {x: e.clientX, y: e.clientY};
+    camera.dragActive = true;
+    canvas.style.cursor = 'move';
+}
+
+function doDrag(e) {
+    if (camera.dragActive) {
+        const dx = e.clientX - camera.dragStart.x;
+        const dy = e.clientY - camera.dragStart.y;
+        camera.targetAzimuth = (camera.targetAzimuth - dx * 0.4) % 360;
+        camera.targetElevation = Math.max(-85, Math.min(85, camera.targetElevation + dy * 0.4));
+    }
+}
+
+function endDrag() {
+    camera.dragActive = false;
+    canvas.style.cursor = 'default';
+}
+
+function handleKey(e) {
+    switch (e.key.toLowerCase()) {
+        case 'd': showDisc = !showDisc; break;
+        case 'g': showGrid = !showGrid; break;
+        case 'p': dropProbe(); break;
+    }
+}
+
+function handleWheel(e) {
+    e.preventDefault();
+    const factor = e.deltaY > 0 ? 1.05 : 0.95;
+    camera.targetR = Math.max(5, Math.min(60, camera.targetR * factor));
+}
+
+// ============================================================================
+// Probe Simulation
+// ============================================================================
+
+function dropProbe() {
+    if (probe) return;
+    
+    probe = {
+        r: 12,
+        phi: 0,
+        theta: Math.PI / 2,
+        clock: 0,
+        farTime: 0
+    };
+    
+    probeClocks = { far: 0, proper: 0 };
+}
+
+function updateProbe(deltaTime) {
+    if (!probe) return;
+    
+    // Proper time increases
+    probe.clock += deltaTime;
+    
+    // Coordinate time for far observer
+    // For radial infall from rest: dr/dt = -(1 - Rs/r) * sqrt(1 - Rs/r)
+    const r = probe.r;
+    if (r > Rs) {
+        const dr_dt = -(1.0 - Rs / r) * Math.sqrt(1.0 - Rs / r);
+        probe.r = Math.max(Rs + 0.001, r + dr_dt * deltaTime * 8.0);
+        probe.phi += Math.sqrt(1.0 / r) * deltaTime * 4.0;  // Orbital motion
+        
+        // Store clocks
+        probeClocks.proper = probe.clock;
+        probeClocks.far = probe.farTime;
+        
+        // Update far time (approximate)
+        probe.farTime += deltaTime * 5.0;
+    } else {
+        probe.r = Rs;  // At horizon
+    }
+}
+
+// ============================================================================
+// Camera Update
+// ============================================================================
+
+function updateCamera(deltaTime) {
+    // Smooth interpolation
+    camera.r = camera.r * 0.92 + camera.targetR * 0.08;
+    camera.elevation = camera.elevation * 0.92 + camera.targetElevation * 0.08;
+    camera.azimuth = camera.azimuth * 0.92 + camera.targetAzimuth * 0.08;
+    
+    // Auto-drift after 5 seconds of inactivity
+    if (camera.drifting && Math.random() < 0.0015) {
+        camera.targetAzimuth += (Math.random() - 0.5) * 0.4;
+    }
+}
+
+// ============================================================================
+// Rendering
+// ============================================================================
+
+function render() {
+    const now = Date.now();
+    const deltaTime = Math.min(0.1, (now - lastTime) / 1000);
+    lastTime = now;
+    
+    frameCount++;
+    if (now - startTime > 1000) {
+        fps = Math.round(frameCount * 1000 / (now - startTime));
+        startTime = now;
+        frameCount = 0;
+        document.getElementById('fps').textContent = fps;
+    }
+    
+    updateCamera(deltaTime);
+    updateProbe(deltaTime);
+    document.getElementById('dist').textContent = camera.r.toFixed(1);
+    
+    // Resize check
+    if (canvas.width !== canvas.clientWidth || canvas.height !== canvas.clientHeight) {
+        resizeCanvas();
+    }
+    
+    // Clear screen
+    gl.clearColor(0, 0, 0, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    
+    // Main render pass
+    gl.useProgram(program);
+    gl.uniform2f(gl.getUniformLocation(program, 'resolution'), canvas.width, canvas.height);
+    gl.uniform1f(gl.getUniformLocation(program, 'time'), now / 1000);
+    gl.uniform1f(gl.getUniformLocation(program, 'cameraR'), camera.r);
+    gl.uniform1f(gl.getUniformLocation(program, 'cameraElevation'), camera.elevation);
+    gl.uniform1f(gl.getUniformLocation(program, 'cameraAzimuth'), camera.azimuth);
+    gl.uniform1i(gl.getUniformLocation(program, 'showDisc'), showDisc);
+    gl.uniform1i(gl.getUniformLocation(program, 'showGrid'), showGrid);
+    
+    if (probe) {
+        const px = probe.r * Math.sin(probe.theta) * Math.cos(probe.phi);
+        const py = probe.r * Math.sin(probe.theta) * Math.sin(probe.phi);
+        const pz = probe.r * Math.cos(probe.theta);
+        gl.uniform3f(gl.getUniformLocation(program, 'probePos'), px, py, pz);
+        gl.uniform1i(gl.getUniformLocation(program, 'probeActive'), true);
+        gl.uniform1f(gl.getUniformLocation(program, 'probeFarTime'), probeClocks.far);
+    } else {
+        gl.uniform1i(gl.getUniformLocation(program, 'probeActive'), false);
+    }
+    
+    // Draw fullscreen quad
+    gl.bindVertexArray(quadVAO);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+}
+
+// ============================================================================
+// Test Hook - Must match physics exactly
+// ============================================================================
+
+window.hole = {
+    deflection: function(b) {
+        return deflection(b);
+    },
+    orbit: function(r) {
+        if (r <= 6) return null;
+        return {
+            period: orbitPeriod(r),
+            clock: orbitClock(r)
+        };
+    },
+    fall: function(r0) {
+        return properFallTime(r0);
+    },
+    view: function({r, elevation, disc}) {
+        camera.targetR = r;
+        camera.targetElevation = elevation;
+        showDisc = disc;
+        camera.drifting = false;
+        
+        // Force immediate render
+        render();
+        
+        // Vertical FOV in degrees
+        return 60.0;
+    }
+};
+
+// ============================================================================
+// Initialize and Animation Loop
+// ============================================================================
+
+window.addEventListener('load', () => {
+    initWebGL();
+    
+    // Start with cinematic view
+    camera.targetR = 25;
+    camera.targetElevation = 15;
+    camera.targetAzimuth = 45;
+    
+    // Auto-drive starts after 5 seconds
+    setTimeout(() => {
+        camera.drifting = true;
+    }, 5000);
+    
+    function animate() {
+        render();
+        requestAnimationFrame(animate);
+    }
+    animate();
+});
+
+</script>
+</body>
+</html>

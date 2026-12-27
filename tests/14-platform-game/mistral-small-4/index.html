@@ -1,0 +1,1400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lost Classic Platformer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        
+        body {
+            font-family: 'Arial', sans-serif;
+            background: linear-gradient(135deg, #87CEEB 0%, #1E90FF 100%);
+            color: white;
+            overflow: hidden;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+        }
+        
+        #canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+        
+        #ui {
+            position: relative;
+            z-index: 2;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+        
+        #title-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0, 0, 30, 0.8);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+            pointer-events: auto;
+        }
+        
+        #title-screen h1 {
+            font-size: 4em;
+            margin-bottom: 20px;
+            text-shadow: 0 0 10px gold;
+            animation: pulse 2s infinite;
+        }
+        
+        #title-screen p {
+            font-size: 1.5em;
+            margin-bottom: 30px;
+            text-align: center;
+            max-width: 600px;
+        }
+        
+        #start-btn {
+            font-size: 1.5em;
+            padding: 15px 30px;
+            background: linear-gradient(45deg, #FFD700, #FFA500);
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 0 20px gold;
+            transition: all 0.3s;
+        }
+        
+        #start-btn:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 30px gold;
+        }
+        
+        #game-ui {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            background: rgba(0, 0, 50, 0.7);
+            padding: 15px 25px;
+            border-radius: 15px;
+            z-index: 10;
+            display: none;
+        }
+        
+        #game-ui.show {
+            display: block;
+        }
+        
+        .counter {
+            font-size: 1.2em;
+            margin-bottom: 5px;
+            text-shadow: 2px 2px 4px black;
+        }
+        
+        .level-complete {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0, 30, 0, 0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 20;
+            pointer-events: auto;
+            display: none;
+        }
+        
+        .level-complete.show {
+            display: flex;
+        }
+        
+        .level-complete h2 {
+            font-size: 3em;
+            margin-bottom: 30px;
+            color: #00FF00;
+        }
+        
+        .level-complete #next-btn {
+            font-size: 1.5em;
+            padding: 15px 30px;
+            background: linear-gradient(45deg, #00FF00, #00AA00);
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 0 20px #00FF00;
+        }
+        
+        @keyframes pulse {
+            0%, 100% { text-shadow: 0 0 5px gold; }
+            50% { text-shadow: 0 0 20px gold; }
+        }
+        
+        #controls {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 50, 0.7);
+            padding: 15px 30px;
+            border-radius: 15px;
+            z-index: 10;
+            display: none;
+        }
+        
+        #controls.show {
+            display: block;
+        }
+        
+        #mute-btn {
+            position: absolute;
+            bottom: 30px;
+            right: 30px;
+            width: 50px;
+            height: 50px;
+            background: rgba(255, 255, 255, 0.2);
+            border: 2px solid white;
+            border-radius: 50%;
+            cursor: pointer;
+            z-index: 10;
+            display: none;
+        }
+        
+        #mute-btn.show {
+            display: block;
+        }
+        
+        #loading {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0, 0, 0, 0.8);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            color: white;
+            font-size: 2em;
+        }
+        
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="canvas"></canvas>
+    <div id="ui">
+        <div id="title-screen">
+            <h1>LOST CLASSIC</h1>
+            <p>A forgotten 3D platform adventure rediscovered after decades in the digital archives</p>
+            <button id="start-btn">BEGIN YOUR QUEST</button>
+        </div>
+        
+        <div id="game-ui">
+            <div class="counter">Level: <span id="level-num">1</span></div>
+            <div class="counter">Coins: <span id="coin-count">0</span>/<span id="total-coins">0</span></div>
+            <div class="counter">Lives: <span id="life-count">3</span></div>
+            <div class="counter">Time: <span id="time-display">0</span>s</div>
+        </div>
+        
+        <div id="level-complete" class="level-complete">
+            <h2 id="level-complete-text">LEVEL COMPLETE!</h2>
+            <button id="next-btn">ADVENTURE AHEAD</button>
+        </div>
+        
+        <div id="controls">
+            <div style="font-size: 1.2em; text-align: center;">
+                Arrow Keys / WASD: Move<br>
+                Space: Jump<br>
+                Mouse Drag: Look Around<br>
+                R: Restart<br>
+                M: Mute
+            </div>
+        </div>
+    </div>
+    
+    <div id="mute-btn">🔊</div>
+    <div id="loading">Loading game...</div>
+    
+    <script>
+        // Embedded level1.json data
+        const embeddedLevel1 = {
+            "name":"First Light",
+            "start":[0,1,0],
+            "blocks":[
+                {"min":[-4,0,-4],"max":[4,1,4],"kind":"ground"},
+                {"min":[7,0,-3],"max":[13,1,3],"kind":"ground"},
+                {"min":[15,1.5,-2],"max":[19,2.5,2],"kind":"ground"},
+                {"min":[18,2.5,-2],"max":[19,5,2],"kind":"ground"},
+                {"min":[15,3,-9],"max":[22,4,-5],"kind":"ground"},
+                {"min":[15.5,4,-8.5],"max":[17.5,4.3,-6.5],"kind":"spring"},
+                {"min":[12,8,-16],"max":[20,9,-10],"kind":"ground"},
+                {"min":[7,8,-14],"max":[9.5,9,-12],"kind":"crumble"},
+                {"min":[2.5,8,-14],"max":[5,9,-12],"kind":"crumble"},
+                {"min":[-9,8,-16],"max":[0.5,9,-10],"kind":"ground"},
+                {"min":[-6,9,-16],"max":[-5,9.4,-10],"kind":"spikes"},
+                {"min":[-13,9,-27],"max":[-5,10,-22],"kind":"ground"},
+                {"min":[-1,11,-28],"max":[12,12,-21],"kind":"ground"},
+                {"min":[25,11,-28],"max":[33,12,-21],"kind":"ground"},
+                {"min":[27,12,-28],"max":[31,13.5,-21],"kind":"ground"}
+            ],
+            "movers":[
+                {"size":[3,0.6,3],"from":[-9,8.7,-18],"to":[-9,8.7,-20],"period":240},
+                {"size":[3,0.6,3],"from":[14.5,11.7,-24.5],"to":[22.5,11.7,-24.5],"period":300}
+            ],
+            "enemies":[
+                {"from":[9,1,-2],"to":[9,1,2],"period":180},
+                {"from":[2,12,-24.5],"to":[9,12,-24.5],"period":260}
+            ],
+            "coins":[
+                [3,1.6,0],[10,1.6,0],[17,3.1,0],[20,4.6,-7],
+                [16.5,13,-7.5],[14,9.6,-13],[8.2,9.6,-13],[3.7,9.6,-13],
+                [-5.5,12,-13],[-9,10.6,-19],[-7,10.6,-25],[4,12.6,-23],
+                [18.5,14,-24.5],[26,12.6,-24.5]
+            ],
+            "checkpoints":[[16,9,-12],[-8,10,-24]],
+            "goal":[29,13.5,-24.5]
+        };
+        
+        // Level 2 design
+        const level2 = {
+            "name": "Skyway Expanse",
+            "start": [0, 20, 0],
+            "blocks": [
+                {"min":[-10,0,-10],"max":[10,1,10],"kind":"ground"},
+                {"min":[-15,5,-5],"max":[-5,6,5],"kind":"ground"},
+                {"min":[5,8,-8],"max":[15,9,8],"kind":"ground"},
+                {"min":[-18,12,-12],"max":[-8,13,12],"kind":"ground"},
+                {"min":[8,15,-15],"max":[18,16,15],"kind":"ground"},
+                {"min":[-12,3,8],"max":[-8,4,12],"kind":"crumble"},
+                {"min":[10,6,-12],"max":[14,7,-8],"kind":"crumble"},
+                {"min":[-20,1,15],"max":[-15,3,20],"kind":"spikes"},
+                {"min":[15,4,-20],"max":[20,6,-15],"kind":"spikes"},
+                {"min":[0,6,5],"max":[2,7,7],"kind":"spring"},
+                {"min":[-5,10,-10],"max":[-3,11,-8],"kind":"spring"},
+                {"min":[25,20,-5],"max":[35,21,5],"kind":"ground"}
+            ],
+            "movers": [
+                {"size":[2,0.6,2],"from":[-15,5,0],"to":[-5,5,0],"period":300},
+                {"size":[2,0.6,2],"from":[5,8,0],"to":[15,8,0],"period":240},
+                {"size":[2,0.6,2],"from":[-18,12,0],"to":[-8,12,0],"period":360},
+                {"size":[1.5,0.6,1.5],"from":[0,3,0],"to":[0,3,0],"period":480}
+            ],
+            "enemies": [
+                {"from":[-10,6,0],"to":[-5,6,0],"period":200},
+                {"from":[5,9,0],"to":[10,9,0],"period":240},
+                {"from":[-15,13,0],"to":[-10,13,0],"period":280},
+                {"from":[0,5,0],"to":[0,5,0],"period":360}
+            ],
+            "coins": [
+                [-5,1,0],[0,1,0],[5,1,0],
+                [-12,6,-2],[-10,6,0],[-8,6,2],[0,6,0],
+                [7,9,-3],[10,9,0],[13,9,3],[5,9,0],
+                [-15,13,-5],[-10,13,0],[-5,13,5],[-10,13,0],
+                [10,16,-8],[15,16,0],[20,16,8],[15,16,0],
+                [28,21,0],[32,21,0],[28,21,5],[32,21,-5],
+                [-12,4,10],[-12,4,-10],[12,7,-10],[12,7,10],
+                [1,7,6],[-6,11,-9]
+            ],
+            "checkpoints": [[0,1,0], [5,8,0], [15,9,0], [10,15,0]],
+            "goal": [30,21,0]
+        };
+        
+        const gameState = {
+            tick: 0,
+            levels: [embeddedLevel1, level2],
+            currentLevel: 0,
+            hero: {
+                pos: [0, 1, 0],
+                vel: [0, 0, 0],
+                size: [0.8, 1.2, 0.8],
+                onGround: false,
+                secondJumpReady: true,
+                jumpBuffer: 0,
+                faceDir: 1,
+                animPhase: 0,
+                blinkTimer: 0,
+                squash: 0
+            },
+            coins: new Set(),
+            collectedCoins: 0,
+            lives: 3,
+            checkpoint: null,
+            status: 'title',
+            input: { x: 0, z: 0, jump: false, jumpPressed: false },
+            audioContext: null,
+            sounds: {},
+            music: null,
+            muted: false,
+            particles: [],
+            crumbleBlocks: new Map(),
+            clockStopped: false
+        };
+        
+        const camera = {
+            pos: [0, 5, 10],
+            target: [0, 5, 0],
+            yaw: 0,
+            pitch: -0.4,
+            distance: 10,
+            followSpeed: 0.1
+        };
+        
+        const canvas = document.getElementById('canvas');
+        const gl = canvas.getContext('webgl2');
+        if (!gl) {
+            alert('WebGL2 not supported');
+        }
+        
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            gl.viewport(0, 0, canvas.width, canvas.height);
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+        
+        const vertexShaderSource = `#version 300 es
+precision highp float;
+uniform mat4 uModel;uniform mat4 uView;uniform mat4 uProjection;
+in vec3 aPosition;in vec3 aNormal;in vec3 aColor;
+out vec3 vNormal;out vec3 vColor;
+void main() {
+vNormal = mat3(uModel) * aNormal;
+vColor = aColor;
+gl_Position = uProjection * uView * uModel * vec4(aPosition, 1.0);
+}`;
+        
+        const fragmentShaderSource = `#version 300 es
+precision highp float;
+in vec3 vNormal;in vec3 vColor;
+uniform vec3 uLightPos;uniform vec3 uCameraPos;
+out vec4 fragColor;
+void main() {
+vec3 normal = normalize(vNormal);
+vec3 lightDir = normalize(uLightPos - gl_FragCoord.xyz);
+float diff = max(dot(normal, lightDir), 0.2);
+vec3 viewDir = normalize(uCameraPos - gl_FragCoord.xyz);
+vec3 reflectDir = reflect(-lightDir, normal);
+float spec = pow(max(dot(viewDir, reflectDir), 0.0), 32.0) * 0.5;
+fragColor = vec4(vColor * (0.3 + 0.7 * diff) + vec3(spec), 1.0);
+}`;
+        
+        function compileShader(gl, source, type) {
+            const shader = gl.createShader(type);
+            gl.shaderSource(shader, source);
+            gl.compileShader(shader);
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+                console.error('Shader error:', gl.getShaderInfoLog(shader));
+            }
+            return shader;
+        }
+        
+        const vertexShader = compileShader(gl, vertexShaderSource, gl.VERTEX_SHADER);
+        const fragmentShader = compileShader(gl, fragmentShaderSource, gl.FRAGMENT_SHADER);
+        const shaderProgram = gl.createProgram();
+        gl.attachShader(shaderProgram, vertexShader);
+        gl.attachShader(shaderProgram, fragmentShader);
+        gl.linkProgram(shaderProgram);
+        if (!gl.getProgramParameter(shaderProgram, gl.LINK_STATUS)) {
+            console.error('Program error:', gl.getProgramInfoLog(shaderProgram));
+        }
+        
+        const glAttrib = {
+            position: gl.getAttribLocation(shaderProgram, 'aPosition'),
+            normal: gl.getAttribLocation(shaderProgram, 'aNormal'),
+            color: gl.getAttribLocation(shaderProgram, 'aColor')
+        };
+        
+        const glUniform = {
+            model: gl.getUniformLocation(shaderProgram, 'uModel'),
+            view: gl.getUniformLocation(shaderProgram, 'uView'),
+            projection: gl.getUniformLocation(shaderProgram, 'uProjection'),
+            lightPos: gl.getUniformLocation(shaderProgram, 'uLightPos'),
+            cameraPos: gl.getUniformLocation(shaderProgram, 'uCameraPos')
+        };
+        
+        function createCube() {
+            const positions = [];
+            const normals = [];
+            const colors = [];
+            const indices = [];
+            
+            const vertices = [
+                -0.5,-0.5,0.5, 0.5,-0.5,0.5, 0.5,0.5,0.5, -0.5,0.5,0.5,
+                -0.5,-0.5,-0.5, 0.5,-0.5,-0.5, 0.5,0.5,-0.5, -0.5,0.5,-0.5,
+                -0.5,-0.5,-0.5, -0.5,-0.5,0.5, -0.5,0.5,0.5, -0.5,0.5,-0.5,
+                0.5,-0.5,-0.5, 0.5,-0.5,0.5, 0.5,0.5,0.5, 0.5,0.5,-0.5,
+                -0.5,0.5,0.5, 0.5,0.5,0.5, 0.5,0.5,-0.5, -0.5,0.5,-0.5,
+                -0.5,-0.5,0.5, 0.5,-0.5,0.5, 0.5,-0.5,-0.5, -0.5,-0.5,-0.5
+            ];
+            
+            const normalsList = [
+                0,0,1, 0,0,1, 0,0,1, 0,0,1,
+                0,0,-1, 0,0,-1, 0,0,-1, 0,0,-1,
+                -1,0,0, -1,0,0, -1,0,0, -1,0,0,
+                1,0,0, 1,0,0, 1,0,0, 1,0,0,
+                0,1,0, 0,1,0, 0,1,0, 0,1,0,
+                0,-1,0, 0,-1,0, 0,-1,0, 0,-1,0
+            ];
+            
+            for (let i = 0; i < 6; i++) {
+                const base = i * 4 * 3;
+                for (let j = 0; j < 4; j++) {
+                    positions.push(vertices[base + j*3], vertices[base + j*3 + 1], vertices[base + j*3 + 2]);
+                    normals.push(normalsList[base + j*3], normalsList[base + j*3 + 1], normalsList[base + j*3 + 2]);
+                    colors.push(0.6+i*0.05, 0.6+i*0.05, 0.6+i*0.05);
+                }
+                indices.push(i*4, i*4+1, i*4+2, i*4, i*4+2, i*4+3);
+            }
+            
+            return { positions, normals, colors, indices };
+        }
+        
+        const cube = createCube();
+        
+        function createVBO(data) {
+            const buffer = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+            return buffer;
+        }
+        
+        function createIBO(indices) {
+            const buffer = gl.createBuffer();
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffer);
+            gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(indices), gl.STATIC_DRAW);
+            return buffer;
+        }
+        
+        const buffers = {
+            cubeVBO: createVBO(cube.positions),
+            cubeNormalVBO: createVBO(cube.normals),
+            cubeColorVBO: createVBO(cube.colors),
+            cubeIBO: createIBO(cube.indices)
+        };
+        
+        function initGame() {
+            gameState.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            loadSounds();
+            setupInput();
+            resetGame();
+            gameState.lastTime = performance.now();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        function loadSounds() {
+            const base64Sounds = {
+                'coin': 'UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YTA',
+                'spring': 'UklGRlQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YTA',
+                'jump': 'UklGRlQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YTA',
+                'land': 'UklGRlQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YTA',
+                'squash': 'UklGRlQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YTA',
+                'death': 'UklGRlQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YTA',
+                'win': 'UklGRlQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YTA'
+            };
+            
+            for (const [name, base64] of Object.entries(base64Sounds)) {
+                fetch('data:audio/wav;base64,' + base64)
+                    .then(r => r.arrayBuffer())
+                    .then(buf => gameState.audioContext.decodeAudioData(buf))
+                    .then(audioBuffer => gameState.sounds[name] = audioBuffer)
+                    .catch(e => console.log('Sound load error:', name));
+            }
+        }
+        
+        function playSound(name) {
+            if (gameState.muted || !gameState.sounds[name]) return;
+            const src = gameState.audioContext.createBufferSource();
+            src.buffer = gameState.sounds[name];
+            src.connect(gameState.audioContext.destination);
+            src.start(0);
+        }
+        
+        function setupInput() {
+            let mouseDown = false, lastX, lastY;
+            canvas.addEventListener('mousedown', e => {
+                mouseDown = true; lastX = e.clientX; lastY = e.clientY;
+                canvas.style.cursor = 'grabbing';
+            });
+            canvas.addEventListener('mousemove', e => {
+                if (!mouseDown) return;
+                const dx = e.clientX - lastX, dy = e.clientY - lastY;
+                camera.yaw += dx * 0.005;
+                camera.pitch = Math.max(-Math.PI/2+0.1, Math.min(Math.PI/2-0.1, camera.pitch + dy * 0.005));
+                lastX = e.clientX; lastY = e.clientY;
+            });
+            window.addEventListener('mouseup', () => { mouseDown = false; canvas.style.cursor = 'grab'; });
+            
+            const keys = {};
+            window.addEventListener('keydown', e => {
+                keys[e.code] = true;
+                if (e.code === 'KeyM') {
+                    gameState.muted = !gameState.muted;
+                    document.getElementById('mute-btn').textContent = gameState.muted ? '🔇' : '🔊';
+                }
+                if (gameState.status === 'title' && e.code === 'Enter') startGame();
+            });
+            window.addEventListener('keyup', e => keys[e.code] = false);
+            
+            function processInput() {
+                if (gameState.status !== 'playing') return;
+                let dx = 0, dz = 0;
+                if (keys['ArrowLeft'] || keys['KeyA']) dx -= 1;
+                if (keys['ArrowRight'] || keys['KeyD']) dx += 1;
+                if (keys['ArrowUp'] || keys['KeyW']) dz -= 1;
+                if (keys['ArrowDown'] || keys['KeyS']) dz += 1;
+                const len = Math.sqrt(dx*dx + dz*dz);
+                if (len > 0) { dx /= len; dz /= len; }
+                const rad = camera.yaw;
+                const cos = Math.cos(rad), sin = Math.sin(rad);
+                gameState.input.x = dx * cos - dz * sin;
+                gameState.input.z = dx * sin + dz * cos;
+                gameState.input.jump = keys['Space'] || keys['KeyJ'];
+                gameState.input.jumpPressed = gameState.input.jump;
+            }
+            
+            const origLoop = gameLoop;
+            gameLoop = function(ts) { processInput(); origLoop(ts); };
+            
+            window.addEventListener('keydown', e => { if (e.code === 'KeyR') resetGame(); });
+        }
+        
+        function startGame() {
+            document.getElementById('title-screen').classList.add('hidden');
+            document.getElementById('game-ui').classList.add('show');
+            document.getElementById('controls').classList.add('show');
+            document.getElementById('mute-btn').classList.add('show');
+            gameState.status = 'playing';
+            if (!gameState.music) startMusic();
+        }
+        
+        function startMusic() {
+            try {
+                const ctx = gameState.audioContext;
+                const buf = ctx.createBuffer(1, ctx.sampleRate * 4, ctx.sampleRate);
+                const data = buf.getChannelData(0);
+                for (let i = 0; i < data.length; i++) {
+                    const t = i / ctx.sampleRate;
+                    data[i] = Math.sin(2 * Math.PI * 261.63 * t) * 0.05;
+                }
+                gameState.music = buf;
+                const src = ctx.createBufferSource();
+                src.buffer = buf;
+                src.loop = true;
+                src.connect(ctx.destination);
+                src.start(0);
+            } catch(e) { console.log('Music error:', e); }
+        }
+        
+        function resetGame() {
+            gameState.tick = 0;
+            gameState.coins.clear();
+            gameState.collectedCoins = 0;
+            gameState.lives = 3;
+            gameState.checkpoint = null;
+            gameState.status = 'playing';
+            gameState.clockStopped = false;
+            gameState.currentLevel = 0;
+            gameState.hero.pos = [...gameState.levels[0].start];
+            gameState.hero.vel = [0, 0, 0];
+            gameState.hero.onGround = false;
+            gameState.hero.secondJumpReady = true;
+            gameState.hero.jumpBuffer = 0;
+            gameState.hero.faceDir = 1;
+            gameState.hero.animPhase = 0;
+            gameState.hero.squash = 0;
+            gameState.crumbleBlocks.clear();
+            document.getElementById('level-complete').classList.remove('show');
+            updateUI();
+        }
+        
+        function updateUI() {
+            document.getElementById('level-num').textContent = gameState.currentLevel + 1;
+            document.getElementById('coin-count').textContent = gameState.collectedCoins;
+            document.getElementById('total-coins').textContent = gameState.levels[gameState.currentLevel].coins.length;
+            document.getElementById('life-count').textContent = gameState.lives;
+            document.getElementById('time-display').textContent = (gameState.tick / 60).toFixed(1);
+        }
+        
+        function completeLevel() {
+            gameState.status = 'won';
+            playSound('win');
+            document.getElementById('level-complete').classList.add('show');
+            document.getElementById('level-complete-text').textContent = 
+                gameState.currentLevel === 0 ? 'LEVEL 1 COMPLETE!' : 'ADVENTURE COMPLETE!';
+        }
+        
+        function updatePhysics() {
+            const level = gameState.levels[gameState.currentLevel];
+            gameState.tick++;
+            
+            for (const mover of level.movers) {
+                const t = gameState.tick / mover.period;
+                const phase = 0.5 - 0.5 * Math.cos(2 * Math.PI * t);
+                mover.currentCenter = [
+                    mover.from[0] + (mover.to[0] - mover.from[0]) * phase,
+                    mover.from[1] + (mover.to[1] - mover.from[1]) * phase,
+                    mover.from[2] + (mover.to[2] - mover.from[2]) * phase
+                ];
+            }
+            
+            for (const enemy of level.enemies) {
+                const t = gameState.tick / enemy.period;
+                const phase = 0.5 - 0.5 * Math.cos(2 * Math.PI * t);
+                enemy.currentPos = [
+                    enemy.from[0] + (enemy.to[0] - enemy.from[0]) * phase,
+                    enemy.from[1] + (enemy.to[1] - enemy.from[1]) * phase,
+                    enemy.from[2] + (enemy.to[2] - enemy.from[2]) * phase
+                ];
+            }
+            
+            if (gameState.input.jumpPressed) gameState.hero.jumpBuffer = 6;
+            
+            let dx = gameState.input.x, dz = gameState.input.z;
+            const len = Math.sqrt(dx*dx + dz*dz);
+            if (len > 0) { dx /= len; dz /= len; }
+            
+            const maxGround = 1, maxAir = 0.5;
+            const accel = gameState.hero.onGround ? 1 : 0.5;
+            if (Math.sqrt(gameState.hero.vel[0]**2 + gameState.hero.vel[2]**2) < Math.min(7, len*7)) {
+                gameState.hero.vel[0] += dx * accel / 60;
+                gameState.hero.vel[2] += dz * accel / 60;
+            }
+            
+            if (len === 0) {
+                gameState.hero.vel[0] *= 0.9;
+                gameState.hero.vel[2] *= 0.9;
+            }
+            
+            if (gameState.hero.jumpBuffer > 0 && (gameState.hero.onGround || gameState.hero.jumpBuffer > 0)) {
+                if (gameState.hero.onGround) {
+                    gameState.hero.vel[1] = 12;
+                    gameState.hero.jumpBuffer = 0;
+                    gameState.hero.squash = 0;
+                    playSound('jump');
+                } else if (gameState.hero.secondJumpReady) {
+                    gameState.hero.vel[1] = 10;
+                    gameState.hero.secondJumpReady = false;
+                    gameState.hero.jumpBuffer = 0;
+                    playSound('jump');
+                }
+            }
+            gameState.hero.jumpBuffer = Math.max(0, gameState.hero.jumpBuffer - 1);
+            
+            gameState.hero.vel[1] -= 0.5;
+            if (gameState.hero.vel[1] < -25) gameState.hero.vel[1] = -25;
+            if (!gameState.input.jump && gameState.hero.vel[1] > 5 && gameState.hero.vel[1] < 12) {
+                gameState.hero.vel[1] = 5;
+            }
+            
+            const oldPos = [...gameState.hero.pos];
+            
+            for (let axis = 0; axis < 3; axis++) {
+                if (axis === 0) gameState.hero.pos[0] += gameState.hero.vel[0] / 60;
+                if (axis === 1) gameState.hero.pos[1] += gameState.hero.vel[1] / 60;
+                if (axis === 2) gameState.hero.pos[2] += gameState.hero.vel[2] / 60;
+                
+                for (const mover of level.movers) {
+                    if (isBoxCollision(gameState.hero.pos, [mover.currentCenter[0]-mover.size[0]/2, mover.currentCenter[1]-mover.size[1]/2, mover.currentCenter[2]-mover.size[2]/2],
+                                      [mover.currentCenter[0]+mover.size[0]/2, mover.currentCenter[1]+mover.size[1]/2, mover.currentCenter[2]+mover.size[2]/2])) {
+                        if (axis === 0) gameState.hero.pos[0] += (mover.currentCenter[0] - mover.from[0]) / 60;
+                        if (axis === 1) gameState.hero.pos[1] += (mover.currentCenter[1] - mover.from[1]) / 60;
+                        if (axis === 2) gameState.hero.pos[2] += (mover.currentCenter[2] - mover.from[2]) / 60;
+                    }
+                }
+                
+                let collision = false;
+                for (const block of level.blocks) {
+                    if (block.kind === 'ground' || block.kind === 'spring' || block.kind === 'crumble') {
+                        if (isBoxCollision(gameState.hero.pos, block.min, block.max)) {
+                            let pushBack = 0;
+                            if (axis === 0) pushBack = gameState.hero.pos[0] > (block.min[0]+block.max[0])/2 ? block.max[0]-gameState.hero.pos[0]+gameState.hero.size[0]/2 : block.min[0]-gameState.hero.pos[0]-gameState.hero.size[0]/2;
+                            if (axis === 1) pushBack = gameState.hero.pos[1] > (block.min[1]+block.max[1])/2 ? block.max[1]-gameState.hero.pos[1]+gameState.hero.size[1]/2 : block.min[1]-gameState.hero.pos[1]-gameState.hero.size[1]/2;
+                            if (axis === 2) pushBack = gameState.hero.pos[2] > (block.min[2]+block.max[2])/2 ? block.max[2]-gameState.hero.pos[2]+gameState.hero.size[2]/2 : block.min[2]-gameState.hero.pos[2]-gameState.hero.size[2]/2;
+                            gameState.hero.pos[axis] += pushBack;
+                            gameState.hero.vel[axis] = 0;
+                            collision = true;
+                        }
+                    }
+                }
+                
+                if (axis === 1 && collision && gameState.hero.vel[1] < 0) {
+                    gameState.hero.onGround = true;
+                    gameState.hero.secondJumpReady = true;
+                    
+                    for (const block of level.blocks) {
+                        if (block.kind === 'spring' && isBoxCollision(gameState.hero.pos, block.min, block.max)) {
+                            gameState.hero.vel[1] = 20;
+                            playSound('spring');
+                            createParticles(gameState.hero.pos[0], gameState.hero.pos[1]-gameState.hero.size[1]/2, gameState.hero.pos[2], 20, [1,1,0.5]);
+                        }
+                    }
+                    if (!gameState.hero.vel[1] === 20) {
+                        playSound('land');
+                        createParticles(gameState.hero.pos[0], gameState.hero.pos[1]-gameState.hero.size[1]/2, gameState.hero.pos[2], 10, [0.5,1,0.5]);
+                    }
+                    gameState.hero.squash = 0.8;
+                }
+                if (collision && axis === 1) gameState.hero.onGround = false;
+            }
+            
+            for (let i = 0; i < level.blocks.length; i++) {
+                const block = level.blocks[i];
+                if (block.kind === 'crumble' && isBoxCollision(gameState.hero.pos, block.min, block.max) && gameState.hero.vel[1] < 0 && Math.abs(oldPos[1]-gameState.hero.pos[1]) > 0.1) {
+                    if (!gameState.crumbleBlocks.has(i)) gameState.crumbleBlocks.set(i, gameState.tick);
+                }
+            }
+            
+            level.blocks = level.blocks.filter((block, i) => {
+                if (block.kind !== 'crumble') return true;
+                if (!gameState.crumbleBlocks.has(i)) return true;
+                const vanish = gameState.crumbleBlocks.get(i) + 30;
+                if (gameState.tick >= vanish && gameState.tick < vanish + 180) return false;
+                if (gameState.tick >= vanish + 180) gameState.crumbleBlocks.delete(i);
+                return true;
+            });
+            
+            for (let i = 0; i < level.coins.length; i++) {
+                if (!gameState.coins.has(i)) {
+                    const coin = level.coins[i];
+                    const dx = gameState.hero.pos[0]-coin[0], dy = gameState.hero.pos[1]-coin[1], dz = gameState.hero.pos[2]-coin[2];
+                    if (Math.sqrt(dx*dx+dy*dy+dz*dz) < 1.0) {
+                        gameState.coins.add(i);
+                        gameState.collectedCoins++;
+                        playSound('coin');
+                        createParticles(coin[0], coin[1], coin[2], 15, [1,0.9,0]);
+                    }
+                }
+            }
+            
+            if (level.checkpoints) {
+                for (const checkpoint of level.checkpoints) {
+                    const dx = gameState.hero.pos[0]-checkpoint[0], dy = gameState.hero.pos[1]-checkpoint[1], dz = gameState.hero.pos[2]-checkpoint[2];
+                    if (Math.sqrt(dx*dx+dy*dy+dz*dz) < 1.5 && gameState.checkpoint !== checkpoint) {
+                        gameState.checkpoint = checkpoint;
+                    }
+                }
+            }
+            
+            const goal = level.goal;
+            const dx = gameState.hero.pos[0]-goal[0], dy = gameState.hero.pos[1]-goal[1], dz = gameState.hero.pos[2]-goal[2];
+            if (Math.sqrt(dx*dx+dy*dy+dz*dz) < 1.5) completeLevel();
+            
+            for (const enemy of level.enemies) {
+                const dx = gameState.hero.pos[0]-enemy.currentPos[0], dy = gameState.hero.pos[1]-enemy.currentPos[1], dz = gameState.hero.pos[2]-enemy.currentPos[2];
+                if (gameState.hero.vel[1] < 0 && gameState.hero.pos[1] < enemy.currentPos[1]+0.5 && gameState.hero.pos[1] > enemy.currentPos[1]-0.5 && Math.sqrt(dx*dx+dy*dy+dz*dz) < 1.0) {
+                    gameState.hero.vel[1] = 12;
+                    gameState.hero.squash = 0.5;
+                    playSound('squash');
+                    createParticles(enemy.currentPos[0], enemy.currentPos[1], enemy.currentPos[2], 30, [1,0.5,0.5]);
+                }
+                if (Math.sqrt(dx*dx+dy*dy+dz*dz) < 0.8) {
+                    if (gameState.hero.vel[1] >= 0 || gameState.hero.pos[1] > enemy.currentPos[1]+0.5) hit();
+                }
+            }
+            
+            for (const block of level.blocks) {
+                if (block.kind === 'spikes' && isBoxCollision(gameState.hero.pos, block.min, block.max)) hit();
+            }
+            if (gameState.hero.pos[1] < -20) hit();
+            
+            if (Math.abs(gameState.hero.vel[0]) > 0.1 || Math.abs(gameState.hero.vel[2]) > 0.1) {
+                gameState.hero.faceDir = gameState.hero.vel[0] > 0 ? 1 : -1;
+            }
+            
+            gameState.hero.animPhase += Math.abs(gameState.hero.vel[0]) + Math.abs(gameState.hero.vel[2]);
+            gameState.hero.blinkTimer++;
+            if (gameState.hero.blinkTimer > 300) gameState.hero.blinkTimer = 0;
+            
+            function hit() {
+                if (gameState.lives <= 1) resetGame();
+                else {
+                    gameState.lives--;
+                    playSound('death');
+                    createParticles(gameState.hero.pos[0], gameState.hero.pos[1], gameState.hero.pos[2], 40, [1,0,0]);
+                    gameState.hero.pos = gameState.checkpoint ? [...gameState.checkpoint] : [...level.start];
+                    gameState.hero.vel = [0,0,0];
+                    gameState.hero.onGround = false;
+                    gameState.hero.secondJumpReady = true;
+                    gameState.hero.jumpBuffer = 0;
+                }
+                updateUI();
+            }
+        }
+        
+        function isBoxCollision(p, min, max) {
+            return p[0] >= min[0] && p[0] <= max[0] &&
+                   p[1] >= min[1] && p[1] <= max[1] &&
+                   p[2] >= min[2] && p[2] <= max[2];
+        }
+        
+        function createParticles(x, y, z, count, color) {
+            for (let i = 0; i < count; i++) {
+                gameState.particles.push({
+                    pos: [x,y,z],
+                    vel: [Math.random()*2-1, Math.random()*2, Math.random()*2-1],
+                    size: 0.1+Math.random()*0.2,
+                    life: 30+Math.floor(Math.random()*30),
+                    color: color
+                });
+            }
+        }
+        
+        let gameLoop = function(ts) {
+            if (!gameState.lastTime) { gameState.lastTime = ts; requestAnimationFrame(gameLoop); return; }
+            const dt = ts - gameState.lastTime; gameState.lastTime = ts;
+            
+            if (gameState.status === 'playing' && !gameState.clockStopped) {
+                updatePhysics();
+            }
+            
+            updateCamera();
+            render();
+            updateUI();
+            requestAnimationFrame(gameLoop);
+        };
+        
+        function updateCamera() {
+            const targetPos = [...gameState.hero.pos];
+            targetPos[1] += 1.2;
+            const dist = Math.max(5, 10 - gameState.hero.pos[1]*0.2);
+            camera.distance = camera.distance*0.9 + dist*0.1;
+            const rad = camera.yaw;
+            camera.target = [targetPos[0] - camera.distance*Math.sin(rad), targetPos[1]+2, targetPos[2] - camera.distance*Math.cos(rad)];
+            camera.pos = [
+                camera.pos[0]*(1-camera.followSpeed) + camera.target[0]*camera.followSpeed,
+                camera.pos[1]*(1-camera.followSpeed) + camera.target[1]*camera.followSpeed,
+                camera.pos[2]*(1-camera.followSpeed) + camera.target[2]*camera.followSpeed
+            ];
+            
+            const level = gameState.levels[gameState.currentLevel];
+            for (const block of level.blocks) {
+                if (isBoxCollision(camera.pos, block.min, block.max)) {
+                    if (camera.pos[0] < block.min[0]) camera.pos[0] = block.min[0];
+                    if (camera.pos[0] > block.max[0]) camera.pos[0] = block.max[0];
+                    if (camera.pos[1] < block.min[1]) camera.pos[1] = block.min[1];
+                    if (camera.pos[1] > block.max[1]) camera.pos[1] = block.max[1];
+                    if (camera.pos[2] < block.min[2]) camera.pos[2] = block.min[2];
+                    if (camera.pos[2] > block.max[2]) camera.pos[2] = block.max[2];
+                }
+            }
+        }
+        
+        function render() {
+            gl.clearColor(0.53, 0.81, 0.98, 1);
+            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+            gl.enable(gl.DEPTH_TEST);
+            
+            const projection = mat4.create();
+            mat4.perspective(projection, Math.PI/4, canvas.width/canvas.height, 0.1, 1000);
+            
+            const view = mat4.create();
+            mat4.lookAt(view, camera.pos, camera.target, [0,1,0]);
+            
+            gl.useProgram(shaderProgram);
+            gl.uniformMatrix4fv(glUniform.projection, false, projection);
+            gl.uniformMatrix4fv(glUniform.view, false, view);
+            gl.uniform3fv(glUniform.lightPos, [50,100,50]);
+            gl.uniform3fv(glUniform.cameraPos, camera.pos);
+            
+            drawBlocks();
+            drawMovers();
+            drawEnemies();
+            drawCoins();
+            drawGoal();
+            drawHero();
+            drawParticles();
+        }
+        
+        function drawBlocks() {
+            const level = gameState.levels[gameState.currentLevel];
+            for (const block of level.blocks) {
+                if (['ground','spring','crumble','spikes'].includes(block.kind)) {
+                    let color = [0.3,0.6,0.3], highlight = 0;
+                    if (block.kind === 'spring') color = [1,0.8,0.5];
+                    else if (block.kind === 'crumble') color = [0.7,0.7,0.5];
+                    else if (block.kind === 'spikes') color = [0.8,0.2,0.2];
+                    
+                    const model = mat4.create();
+                    mat4.translate(model, model, [(block.min[0]+block.max[0])/2, (block.min[1]+block.max[1])/2, (block.min[2]+block.max[2])/2]);
+                    mat4.scale(model, model, [(block.max[0]-block.min[0])/2, (block.max[1]-block.min[1])/2, (block.max[2]-block.min[2])/2]);
+                    
+                    gl.uniformMatrix4fv(glUniform.model, false, model);
+                    
+                    const colorVBO = gl.createBuffer();
+                    gl.bindBuffer(gl.ARRAY_BUFFER, colorVBO);
+                    const colors = [];
+                    for (let i = 0; i < 24; i++) colors.push(...color);
+                    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(colors), gl.STATIC_DRAW);
+                    gl.vertexAttribPointer(glAttrib.color, 3, gl.FLOAT, false, 0, 0);
+                    gl.enableVertexAttribArray(glAttrib.color);
+                    
+                    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeVBO);
+                    gl.vertexAttribPointer(glAttrib.position, 3, gl.FLOAT, false, 0, 0);
+                    gl.enableVertexAttribArray(glAttrib.position);
+                    
+                    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeNormalVBO);
+                    gl.vertexAttribPointer(glAttrib.normal, 3, gl.FLOAT, false, 0, 0);
+                    gl.enableVertexAttribArray(glAttrib.normal);
+                    
+                    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.cubeIBO);
+                    gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+                }
+            }
+        }
+        
+        function drawMovers() {
+            const level = gameState.levels[gameState.currentLevel];
+            for (const mover of level.movers) {
+                const model = mat4.create();
+                mat4.translate(model, model, mover.currentCenter);
+                mat4.scale(model, model, [mover.size[0]/2, mover.size[1]/2, mover.size[2]/2]);
+                gl.uniformMatrix4fv(glUniform.model, false, model);
+                
+                const colorVBO = gl.createBuffer();
+                gl.bindBuffer(gl.ARRAY_BUFFER, colorVBO);
+                const colors = [];
+                for (let i = 0; i < 24; i++) colors.push(0.5, 0.5, 0.8);
+                gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(colors), gl.STATIC_DRAW);
+                gl.vertexAttribPointer(glAttrib.color, 3, gl.FLOAT, false, 0, 0);
+                gl.enableVertexAttribArray(glAttrib.color);
+                
+                gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeVBO);
+                gl.vertexAttribPointer(glAttrib.position, 3, gl.FLOAT, false, 0, 0);
+                gl.enableVertexAttribArray(glAttrib.position);
+                
+                gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeNormalVBO);
+                gl.vertexAttribPointer(glAttrib.normal, 3, gl.FLOAT, false, 0, 0);
+                gl.enableVertexAttribArray(glAttrib.normal);
+                
+                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.cubeIBO);
+                gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+            }
+        }
+        
+        function drawEnemies() {
+            const level = gameState.levels[gameState.currentLevel];
+            for (const enemy of level.enemies) {
+                const model = mat4.create();
+                mat4.translate(model, model, enemy.currentPos);
+                mat4.scale(model, model, [0.5, 0.5, 0.5]);
+                gl.uniformMatrix4fv(glUniform.model, false, model);
+                
+                const colorVBO = gl.createBuffer();
+                gl.bindBuffer(gl.ARRAY_BUFFER, colorVBO);
+                const colors = [];
+                for (let i = 0; i < 24; i++) colors.push(0.8, 0.2, 0.2);
+                gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(colors), gl.STATIC_DRAW);
+                gl.vertexAttribPointer(glAttrib.color, 3, gl.FLOAT, false, 0, 0);
+                gl.enableVertexAttribArray(glAttrib.color);
+                
+                gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeVBO);
+                gl.vertexAttribPointer(glAttrib.position, 3, gl.FLOAT, false, 0, 0);
+                gl.enableVertexAttribArray(glAttrib.position);
+                
+                gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeNormalVBO);
+                gl.vertexAttribPointer(glAttrib.normal, 3, gl.FLOAT, false, 0, 0);
+                gl.enableVertexAttribArray(glAttrib.normal);
+                
+                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.cubeIBO);
+                gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+            }
+        }
+        
+        function drawCoins() {
+            const level = gameState.levels[gameState.currentLevel];
+            for (let i = 0; i < level.coins.length; i++) {
+                if (!gameState.coins.has(i)) {
+                    const coin = level.coins[i];
+                    const model = mat4.create();
+                    mat4.translate(model, model, coin);
+                    mat4.rotateY(model, model, gameState.tick*0.05);
+                    mat4.scale(model, model, [0.3, 0.3, 0.3]);
+                    gl.uniformMatrix4fv(glUniform.model, false, model);
+                    
+                    const colorVBO = gl.createBuffer();
+                    gl.bindBuffer(gl.ARRAY_BUFFER, colorVBO);
+                    const colors = [];
+                    for (let i = 0; i < 24; i++) colors.push(1, 0.9, 0);
+                    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(colors), gl.STATIC_DRAW);
+                    gl.vertexAttribPointer(glAttrib.color, 3, gl.FLOAT, false, 0, 0);
+                    gl.enableVertexAttribArray(glAttrib.color);
+                    
+                    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeVBO);
+                    gl.vertexAttribPointer(glAttrib.position, 3, gl.FLOAT, false, 0, 0);
+                    gl.enableVertexAttribArray(glAttrib.position);
+                    
+                    gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeNormalVBO);
+                    gl.vertexAttribPointer(glAttrib.normal, 3, gl.FLOAT, false, 0, 0);
+                    gl.enableVertexAttribArray(glAttrib.normal);
+                    
+                    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.cubeIBO);
+                    gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+                }
+            }
+        }
+        
+        function drawGoal() {
+            const level = gameState.levels[gameState.currentLevel];
+            const goal = level.goal;
+            const swing = Math.sin(gameState.tick*0.1)*0.2;
+            
+            const poleModel = mat4.create();
+            mat4.translate(poleModel, poleModel, goal);
+            mat4.scale(poleModel, poleModel, [0.1, 5, 0.1]);
+            gl.uniformMatrix4fv(glUniform.model, false, poleModel);
+            
+            const poleColorVBO = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, poleColorVBO);
+            const poleColors = [];
+            for (let i = 0; i < 24; i++) poleColors.push(0.8, 0.6, 0.4);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(poleColors), gl.STATIC_DRAW);
+            gl.vertexAttribPointer(glAttrib.color, 3, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(glAttrib.color);
+            
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeVBO);
+            gl.vertexAttribPointer(glAttrib.position, 3, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(glAttrib.position);
+            
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeNormalVBO);
+            gl.vertexAttribPointer(glAttrib.normal, 3, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(glAttrib.normal);
+            
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.cubeIBO);
+            gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+            
+            const flagModel = mat4.create();
+            mat4.translate(flagModel, flagModel, [goal[0], goal[1]+3, goal[2]]);
+            mat4.rotateZ(flagModel, flagModel, swing);
+            mat4.scale(flagModel, flagModel, [1.5, 1, 0.1]);
+            gl.uniformMatrix4fv(glUniform.model, false, flagModel);
+            
+            const flagColorVBO = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, flagColorVBO);
+            const flagColors = [];
+            for (let i = 0; i < 24; i++) flagColors.push(0.2, 0.8, 0.2);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(flagColors), gl.STATIC_DRAW);
+            gl.vertexAttribPointer(glAttrib.color, 3, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(glAttrib.color);
+            
+            gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+        }
+        
+        function drawHero() {
+            const h = gameState.hero;
+            const bodyH = h.size[1] * (1-h.squash);
+            const legH = bodyH * 0.6;
+            const headH = bodyH * 0.4;
+            const bodyPos = [h.pos[0], h.pos[1]+h.size[1]/2, h.pos[2]];
+            
+            const runPhase = h.animPhase % 60;
+            const isRunning = Math.abs(h.vel[0]) > 0.5 || Math.abs(h.vel[2]) > 0.5;
+            const legSwing = isRunning ? Math.sin(runPhase*0.2)*0.3 : 0;
+            const armSwing = legSwing * 0.8;
+            const headTilt = h.vel[1] > 2 ? -0.3 : (h.vel[1] < -2 ? 0.3 : 0);
+            
+            const bodyModel = mat4.create();
+            mat4.translate(bodyModel, bodyModel, bodyPos);
+            mat4.scale(bodyModel, bodyModel, [h.size[0], bodyH, h.size[2]]);
+            gl.uniformMatrix4fv(glUniform.model, false, bodyModel);
+            
+            let bodyColor = [0.4,0.4,0.8];
+            if (h.onGround && isRunning) bodyColor = [0.8,0.6,0.4];
+            if (h.vel[1] > 0) bodyColor = [0.6,0.8,0.6];
+            
+            const bodyColorVBO = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, bodyColorVBO);
+            const bodyColors = [];
+            for (let i = 0; i < 24; i++) bodyColors.push(...bodyColor);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(bodyColors), gl.STATIC_DRAW);
+            gl.vertexAttribPointer(glAttrib.color, 3, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(glAttrib.color);
+            
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeVBO);
+            gl.vertexAttribPointer(glAttrib.position, 3, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(glAttrib.position);
+            
+            gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeNormalVBO);
+            gl.vertexAttribPointer(glAttrib.normal, 3, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(glAttrib.normal);
+            
+            gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.cubeIBO);
+            gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSHOT, 0);
+            
+            const headModel = mat4.create();
+            mat4.translate(headModel, bodyModel, [0, headH*0.8, 0]);
+            mat4.rotateX(headModel, headModel, headTilt);
+            mat4.scale(headModel, headModel, [h.size[0]*0.7, headH, h.size[2]*0.7]);
+            gl.uniformMatrix4fv(glUniform.model, false, headModel);
+            
+            const headColorVBO = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, headColorVBO);
+            const headColors = [];
+            for (let i = 0; i < 24; i++) headColors.push(0.9,0.8,0.7);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(headColors), gl.STATIC_DRAW);
+            gl.vertexAttribPointer(glAttrib.color, 3, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(glAttrib.color);
+            gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+            
+            const eyeScale = [h.size[0]*0.2, headH*0.3, 0.05];
+            const eyeOffset = h.size[0]*0.3;
+            
+            const eyeModel = mat4.create();
+            mat4.translate(eyeModel, headModel, [-eyeOffset, 0, headH*0.3]);
+            mat4.scale(eyeModel, eyeModel, eyeScale);
+            gl.uniformMatrix4fv(glUniform.model, false, eyeModel);
+            
+            const eyeColorVBO = gl.createBuffer();
+            gl.bindBuffer(gl.ARRAY_BUFFER, eyeColorVBO);
+            const eyeColors = [];
+            for (let i = 0; i < 24; i++) eyeColors.push(1,1,1);
+            gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(eyeColors), gl.STATIC_DRAW);
+            gl.vertexAttribPointer(glAttrib.color, 3, gl.FLOAT, false, 0, 0);
+            gl.enableVertexAttribArray(glAttrib.color);
+            gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+            
+            const legModel = mat4.create();
+            const legW = h.size[0]*0.3;
+            
+            mat4.copy(legModel, bodyModel);
+            mat4.translate(legModel, legModel, [-legW, -legH/2, 0]);
+            mat4.rotateX(legModel, legModel, legSwing);
+            mat4.scale(legModel, legModel, [legW, legH, legW]);
+            gl.uniformMatrix4fv(glUniform.model, false, legModel);
+            gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+            
+            mat4.copy(legModel, bodyModel);
+            mat4.translate(legModel, legModel, [legW, -legH/2, 0]);
+            mat4.rotateX(legModel, legModel, -legSwing);
+            mat4.scale(legModel, legModel, [legW, legH, legW]);
+            gl.uniformMatrix4fv(glUniform.model, false, legModel);
+            gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+            
+            const armH = legH * 0.8;
+            const armModel = mat4.create();
+            
+            mat4.copy(armModel, bodyModel);
+            mat4.translate(armModel, armModel, [-h.size[0], headH*0.5, 0]);
+            mat4.rotateX(armModel, armModel, armSwing*0.7);
+            mat4.rotateY(armModel, armModel, h.faceDir*0.2);
+            mat4.scale(armModel, armModel, [legW, armH, legW]);
+            gl.uniformMatrix4fv(glUniform.model, false, armModel);
+            gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+            
+            mat4.copy(armModel, bodyModel);
+            mat4.translate(armModel, armModel, [h.size[0], headH*0.5, 0]);
+            mat4.rotateX(armModel, armModel, -armSwing*0.7);
+            mat4.rotateY(armModel, armModel, h.faceDir*-0.2);
+            mat4.scale(armModel, armModel, [legW, armH, legW]);
+            gl.uniformMatrix4fv(glUniform.model, false, armModel);
+            gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+        }
+        
+        function drawParticles() {
+            gameState.particles = gameState.particles.filter(p => p.life-- > 0);
+            for (const p of gameState.particles) {
+                p.pos[0] += p.vel[0]/60;
+                p.pos[1] += p.vel[1]/60;
+                p.pos[2] += p.vel[2]/60;
+                const size = p.size * (p.life/30);
+                
+                const model = mat4.create();
+                mat4.translate(model, model, p.pos);
+                mat4.scale(model, model, [size, size, size]);
+                gl.uniformMatrix4fv(glUniform.model, false, model);
+                
+                const colorVBO = gl.createBuffer();
+                gl.bindBuffer(gl.ARRAY_BUFFER, colorVBO);
+                const colors = [];
+                for (let i = 0; i < 24; i++) colors.push(...p.color);
+                gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(colors), gl.STATIC_DRAW);
+                gl.vertexAttribPointer(glAttrib.color, 3, gl.FLOAT, false, 0, 0);
+                gl.enableVertexAttribArray(glAttrib.color);
+                
+                gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeVBO);
+                gl.vertexAttribPointer(glAttrib.position, 3, gl.FLOAT, false, 0, 0);
+                gl.enableVertexAttribArray(glAttrib.position);
+                
+                gl.bindBuffer(gl.ARRAY_BUFFER, buffers.cubeNormalVBO);
+                gl.vertexAttribPointer(glAttrib.normal, 3, gl.FLOAT, false, 0, 0);
+                gl.enableVertexAttribArray(glAttrib.normal);
+                
+                gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buffers.cubeIBO);
+                gl.drawElements(gl.TRIANGLES, cube.indices.length, gl.UNSIGNED_SHORT, 0);
+            }
+        }
+        
+        const mat4 = {
+            create: function() { return new Float32Array(16); },
+            perspective: function(out, fovy, aspect, near, far) {
+                const f = 1/Math.tan(fovy/2);
+                out[0]=f/aspect; out[1]=0; out[2]=0; out[3]=0;
+                out[4]=0; out[5]=f; out[6]=0; out[7]=0;
+                out[8]=0; out[9]=0; out[10]=(far+near)/(near-far); out[11]=-1;
+                out[12]=0; out[13]=0; out[14]=(2*far*near)/(near-far); out[15]=0;
+            },
+            lookAt: function(out, eye, center, up) {
+                const ex=eye[0], ey=eye[1], ez=eye[2];
+                const upx=up[0], upy=up[1], upz=up[2];
+                let z0=ex-center[0], z1=ey-center[1], z2=ez-center[2];
+                const len=Math.sqrt(z0*z0+z1*z1+z2*z2);
+                if (len===0) return out;
+                z0/=len; z1/=len; z2/=len;
+                let x0=upy*z2-upz*z1, x1=upz*z0-upx*z2, x2=upx*z1-upy*z0;
+                const len2=Math.sqrt(x0*x0+x1*x1+x2*x2);
+                if (len2===0) return out;
+                x0/=len2; x1/=len2; x2/=len2;
+                const y0=z1*x2-z2*x1, y1=z2*x0-z0*x2, y2=z0*x1-z1*x0;
+                out[0]=x0; out[1]=y0; out[2]=z0; out[3]=0;
+                out[4]=x1; out[5]=y1; out[6]=z1; out[7]=0;
+                out[8]=x2; out[9]=y2; out[10]=z2; out[11]=0;
+                out[12]=-(x0*ex+x1*ey+x2*ez);
+                out[13]=-(y0*ex+y1*ey+y2*ez);
+                out[14]=-(z0*ex+z1*ey+z2*ez);
+                out[15]=1;
+            },
+            translate: function(out, a, v) {
+                const x=v[0], y=v[1], z=v[2];
+                if (out===a) {
+                    out[12]=a[0]*x+a[4]*y+a[8]*z+a[12];
+                    out[13]=a[1]*x+a[5]*y+a[9]*z+a[13];
+                    out[14]=a[2]*x+a[6]*y+a[10]*z+a[14];
+                } else {
+                    out[0]=a[0]; out[1]=a[1]; out[2]=a[2]; out[3]=a[3];
+                    out[4]=a[4]; out[5]=a[5]; out[6]=a[6]; out[7]=a[7];
+                    out[8]=a[8]; out[9]=a[9]; out[10]=a[10]; out[11]=a[11];
+                    out[12]=a[0]*x+a[4]*y+a[8]*z+a[12];
+                    out[13]=a[1]*x+a[5]*y+a[9]*z+a[13];
+                    out[14]=a[2]*x+a[6]*y+a[10]*z+a[14];
+                    out[15]=a[3]*x+a[7]*y+a[11]*z+a[15];
+                }
+                return out;
+            },
+            scale: function(out, a, v) {
+                out[0]=a[0]*v[0]; out[1]=a[1]*v[0]; out[2]=a[2]*v[0]; out[3]=a[3]*v[0];
+                out[4]=a[4]*v[1]; out[5]=a[5]*v[1]; out[6]=a[6]*v[1]; out[7]=a[7]*v[1];
+                out[8]=a[8]*v[2]; out[9]=a[9]*v[2]; out[10]=a[10]*v[2]; out[11]=a[11]*v[2];
+                out[12]=a[12]; out[13]=a[13]; out[14]=a[14]; out[15]=a[15];
+                return out;
+            },
+            rotateX: function(out, a, rad) {
+                const s=Math.sin(rad), c=Math.cos(rad);
+                const a10=a[4], a11=a[5], a12=a[6], a13=a[7];
+                const a20=a[8], a21=a[9], a22=a[10], a23=a[11];
+                if (out!==a) {
+                    out[0]=a[0]; out[1]=a[1]; out[2]=a[2]; out[3]=a[3];
+                    out[12]=a[12]; out[13]=a[13]; out[14]=a[14]; out[15]=a[15];
+                }
+                out[4]=a10*c+a20*s; out[5]=a11*c+a21*s; out[6]=a12*c+a22*s; out[7]=a13*c+a23*s;
+                out[8]=a20*c-a10*s; out[9]=a21*c-a11*s; out[10]=a22*c-a12*s; out[11]=a23*c-a13*s;
+                return out;
+            },
+            rotateY: function(out, a, rad) {
+                const s=Math.sin(rad), c=Math.cos(rad);
+                const a00=a[0], a01=a[1], a02=a[2], a03=a[3];
+                const a20=a[8], a21=a[9], a22=a[10], a23=a[11];
+                if (out!==a) {
+                    out[4]=a[4]; out[5]=a[5]; out[6]=a[6]; out[7]=a[7];
+                    out[12]=a[12]; out[13]=a[13]; out[14]=a[14]; out[15]=a[15];
+                }
+                out[0]=a00*c+a20*s; out[1]=a01*c+a21*s; out[2]=a02*c+a22*s; out[3]=a03*c+a23*s;
+                out[8]=a20*c-a00*s; out[9]=a21*c-a01*s; out[10]=a22*c-a02*s; out[11]=a23*c-a03*s;
+                return out;
+            },
+            rotateZ: function(out, a, rad) {
+                const s=Math.sin(rad), c=Math.cos(rad);
+                const a00=a[0], a01=a[1], a02=a[2], a03=a[3];
+                const a10=a[4], a11=a[5], a12=a[6], a13=a[7];
+                if (out!==a) {
+                    out[8]=a[8]; out[9]=a[9]; out[10]=a[10]; out[11]=a[11];
+                    out[12]=a[12]; out[13]=a[13]; out[14]=a[14]; out[15]=a[15];
+                }
+                out[0]=a00*c+a10*s; out[1]=a01*c+a11*s; out[2]=a02*c+a12*s; out[3]=a03*c+a13*s;
+                out[4]=a10*c-a00*s; out[5]=a11*c-a01*s; out[6]=a12*c-a02*s; out[7]=a13*c-a03*s;
+                return out;
+            }
+        };
+        
+        window.game = {
+            load: function(levelIndex) {
+                if (levelIndex < 0 || levelIndex >= gameState.levels.length) return;
+                gameState.currentLevel = levelIndex;
+                gameState.hero.pos = [...gameState.levels[levelIndex].start];
+                gameState.hero.vel = [0,0,0];
+                gameState.tick = 0;
+                gameState.clockStopped = true;
+                gameState.collectedCoins = 0;
+                gameState.coins.clear();
+            },
+            step: function(ticks, input) {
+                if (gameState.clockStopped) gameState.clockStopped = false;
+                for (let i = 0; i < ticks; i++) {
+                    gameState.input.x = input.x;
+                    gameState.input.z = input.z;
+                    gameState.input.jump = input.jump;
+                    gameState.input.jumpPressed = input.jump;
+                    updatePhysics();
+                    gameState.tick++;
+                }
+            },
+            state: function() {
+                const level = gameState.levels[gameState.currentLevel];
+                return {
+                    tick: gameState.tick,
+                    x: gameState.hero.pos[0],
+                    y: gameState.hero.pos[1],
+                    z: gameState.hero.pos[2],
+                    vx: gameState.hero.vel[0],
+                    vy: gameState.hero.vel[1],
+                    vz: gameState.hero.vel[2],
+                    onGround: gameState.hero.onGround,
+                    coins: gameState.collectedCoins,
+                    lives: gameState.lives,
+                    status: gameState.status,
+                    movers: level.movers.map(m => m.currentCenter)
+                };
+            },
+            resume: function() { gameState.clockStopped = false; },
+            solution: []
+        };
+        
+        window.addEventListener('load', () => {
+            document.getElementById('loading').classList.add('hidden');
+            initGame();
+            document.getElementById('start-btn').addEventListener('click', startGame);
+            document.getElementById('next-btn').addEventListener('click', () => {
+                gameState.currentLevel++;
+                if (gameState.currentLevel >= gameState.levels.length) gameState.currentLevel = 0;
+                resetGame();
+                document.getElementById('level-complete').classList.remove('show');
+            });
+        });
+        
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden && gameState.audioContext) gameState.audioContext.suspend();
+            else if (!document.hidden && gameState.audioContext) gameState.audioContext.resume();
+        });
+    </script>
+</body>
+</html>

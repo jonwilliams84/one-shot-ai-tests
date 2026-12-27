@@ -13,6 +13,14 @@ The driver for a self-driving racing car, on tracks it has never seen.
 | NemoChonk 95B, community server | [driver](nemochonk-community/driver.js) | 381.83 s | 14 min |  |
 | Qwen4 35B on Seppia, RTX 3090 | [driver](qwen-3090/driver.js) | 399.71 s | 27 min |  |
 | Qwen4 35B on Seppia, RTX PRO 6000 | [driver](qwen-pro-6000/driver.js) | 402.90 s | 10 min |  |
+| Gemma 4 31B | [driver](gemma-4/driver.js) | 510.7 s | 6 min |  |
+| gpt-oss-120b | [driver](gpt-oss/driver.js) | 645.6 s | 3 min |  |
+| Devstral 2 123B | [driver](devstral-2/driver.js) | 493.4 s | 37 min |  |
+| Qwen3.5 122B | [driver](qwen3.5/driver.js) | 518.9 s | 10 min |  |
+| Qwen3.8 27B | [driver](qwen3.8/driver.js) | 3 of 5 tracks | 75 min |  |
+| Nemotron 3.5 Super 124B | [driver](nemotron-super/driver.js) | 455.9 s | 9 min |  |
+| Mistral Small 4 119B | [driver](mistral-small-4/driver.js) | does not load | 8 min | The driver has no `createDriver`. |
+| Mistral Medium 3.5 128B | [driver](mistral-medium-3.5/driver.js) | 0 of 5 tracks | 75 min |  |
 
 ## How it is checked
 

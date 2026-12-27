@@ -1,0 +1,954 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Wire Routing Puzzle</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: Arial, sans-serif;
+            background: #0a0a0a;
+            color: #e0e0e0;
+            overflow: hidden;
+            user-select: none;
+        }
+        
+        #controls {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            right: 10px;
+            display: flex;
+            gap: 10px;
+            z-index: 100;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 8px;
+            border-radius: 8px;
+            backdrop-filter: blur(10px);
+        }
+        
+        button, select, input {
+            padding: 8px 12px;
+            border: none;
+            border-radius: 4px;
+            background: #333;
+            color: #fff;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        
+        button:hover {
+            background: #444;
+        }
+        
+        button:active {
+            background: #555;
+        }
+        
+        #status {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            right: 10px;
+            padding: 8px;
+            background: rgba(0, 0, 0, 0.7);
+            border-radius: 8px;
+            backdrop-filter: blur(10px);
+            text-align: center;
+            z-index: 100;
+        }
+        
+        #canvas-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            overflow: hidden;
+        }
+        
+        #canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+        
+        .grid {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+        
+        .cell {
+            position: absolute;
+            border-right: 1px solid rgba(255, 255, 255, 0.1);
+            border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        
+        .pin {
+            position: absolute;
+            width: 36px;
+            height: 36px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            font-size: 16px;
+            box-shadow: 0 0 15px currentColor;
+            cursor: pointer;
+            user-select: none;
+            z-index: 10;
+        }
+        
+        .wire {
+            position: absolute;
+            background: currentColor;
+            z-index: 5;
+            border-radius: 2px;
+        }
+        
+        .wire-start::before {
+            content: '';
+            position: absolute;
+            top: -8px;
+            left: -8px;
+            right: -8px;
+            bottom: -8px;
+            background: radial-gradient(circle, currentColor 0%, transparent 70%);
+            border-radius: 50%;
+        }
+        
+        .pulse {
+            animation: pulse 1s ease-out;
+        }
+        
+        @keyframes pulse {
+            0% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.1); opacity: 0.8; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        
+        #solver-info {
+            position: absolute;
+            top: 10px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(0, 0, 0, 0.7);
+            padding: 8px 16px;
+            border-radius: 8px;
+            backdrop-filter: blur(10px);
+            z-index: 100;
+            display: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="controls">
+        <button id="route-all">ROUTE ALL</button>
+        <button id="new-board">NEW BOARD</button>
+        <button id="clear">CLEAR</button>
+        <select id="size">
+            <option value="5">5×5</option>
+            <option value="6" selected>6×6</option>
+            <option value="7">7×7</option>
+            <option value="8">8×8</option>
+            <option value="9">9×9</option>
+            <option value="10">10×10</option>
+            <option value="11">11×11</option>
+            <option value="12">12×12</option>
+            <option value="13">13×13</option>
+            <option value="14">14×14</option>
+        </select>
+    </div>
+    
+    <div id="status">Ready</div>
+    <div id="solver-info"></div>
+    
+    <div id="canvas-container">
+        <div class="grid" id="grid"></div>
+    </div>
+    
+    <script>
+        // Simple Priority Queue for A* search
+        class PriorityQueue {
+            constructor() {
+                this.elements = [];
+            }
+            
+            push(element, priority) {
+                this.elements.push({element, priority});
+                this.elements.sort((a, b) => a.priority - b.priority);
+            }
+            
+            pop() {
+                return this.elements.shift().element;
+            }
+            
+            isEmpty() {
+                return this.elements.length === 0;
+            }
+            
+            size() {
+                return this.elements.length;
+            }
+        }
+        
+        // ====================================================================
+        // Router API - Exposed to window
+        // ====================================================================
+        window.router = {
+            load: function(board) { router.loadBoard(board); },
+            solve: function() { return router.solveBoard(false); },
+            random: function(size) { return router.generateRandomBoard(size); }
+        };
+        
+        // ====================================================================
+        // Main Router State
+        // ====================================================================
+        const router = {
+            size: 6,
+            pairs: [],
+            grid: [],
+            pins: new Map(),
+            wires: new Map(),
+            colors: [
+                '#ff5722', '#4caf50', '#2196f3', '#ffeb3b', '#9c27b0',
+                '#00bcd4', '#f44336', '#8bc34a', '#607d8b', '#e91e63',
+                '#3f51b5', '#009688', '#ff9800'
+            ],
+            startTime: 0,
+            animationId: null,
+            isSolving: false,
+            bestSolution: null,
+            bestWireCount: Infinity,
+            
+            loadBoard(board) {
+                this.size = board.size;
+                this.pairs = [...board.pairs];
+                this.clear();
+                this.render();
+            },
+            
+            solveBoard(animate) {
+                this.clearWires();
+                this.bestSolution = null;
+                this.bestWireCount = Infinity;
+                this.isSolving = true;
+                
+                if (animate) {
+                    this.startTime = performance.now();
+                    this.showSolverInfo();
+                    this.animationId = requestAnimationFrame(this.animateSolver.bind(this));
+                } else {
+                    this.startTime = performance.now();
+                }
+                
+                return new Promise((resolve) => {
+                    const solveLoop = () => {
+                        const now = performance.now();
+                        if (now - this.startTime >= 20000) {
+                            if (animate) {
+                                this.clearSolverInfo();
+                            }
+                            this.isSolving = false;
+                            if (!this.bestSolution) {
+                                this.updateStatus('NO ROUTE FOUND');
+                            }
+                            resolve({ solved: false, ms: 20000, paths: null });
+                            return;
+                        }
+                        
+                        if (!this.bestSolution) {
+                            requestAnimationFrame(solveLoop);
+                            return;
+                        }
+                        
+                        // Keep improving until time runs out
+                        requestAnimationFrame(solveLoop);
+                    };
+                    
+                    // Start solving after a small delay
+                    setTimeout(() => {
+                        const result = this.runSolver(animate);
+                        if (!animate) {
+                            resolve(result);
+                        }
+                    }, 10);
+                    
+                    // Start timeout check
+                    requestAnimationFrame(solveLoop);
+                });
+            },
+            
+            runSolver(animate) {
+                const startMs = performance.now();
+                const maxTime = 20000;
+                
+                // Try incremental maxLength to find solutions of increasing quality
+                for (let maxLength = this.size * 3; maxLength <= this.size * this.size * 3; maxLength += Math.max(1, Math.floor(this.size / 2))) {
+                    const solution = this.findSolution(maxLength);
+                    if (solution) {
+                        this.bestSolution = solution;
+                        this.bestWireCount = this.calculateWireCount(solution);
+                        
+                        if (!animate) {
+                            this.applySolution(solution);
+                            const endMs = performance.now();
+                            return {
+                                solved: true,
+                                ms: endMs - startMs,
+                                paths: solution
+                            };
+                        }
+                        break;
+                    }
+                    
+                    const now = performance.now();
+                    if (now - startTime >= maxTime) {
+                        break;
+                    }
+                }
+                
+                if (this.bestSolution) {
+                    if (!animate) {
+                        this.applySolution(this.bestSolution);
+                    }
+                    const endMs = performance.now();
+                    return {
+                        solved: true,
+                        ms: endMs - startMs,
+                        paths: this.bestSolution
+                    };
+                }
+                
+                return {
+                    solved: false,
+                    ms: performance.now() - startMs,
+                    paths: null
+                };
+            },
+            
+            findSolution(maxLength) {
+                // Use backtracking to find a solution for all pairs
+                const solution = new Map();
+                const occupied = new Set();
+                
+                // Mark pins as initially occupied
+                for (const pair of this.pairs) {
+                    const fromKey = this.cellKey(pair.from);
+                    const toKey = this.cellKey(pair.to);
+                    occupied.add(fromKey);
+                    occupied.add(toKey);
+                }
+                
+                // Try to route all pairs in order
+                if (this.backtrackRoute(0, solution, occupied, maxLength)) {
+                    return solution;
+                }
+                
+                return null;
+            },
+            
+            backtrackRoute(pairIndex, solution, occupied, maxLength) {
+                if (pairIndex >= this.pairs.length) {
+                    return true; // All pairs routed
+                }
+                
+                const pair = this.pairs[pairIndex];
+                const from = pair.from;
+                const to = pair.to;
+                const letter = pair.id;
+                
+                // Try to find a path using A* search
+                const path = this.findPathWithOccupancy(from, to, occupied, maxLength);
+                
+                if (!path || path.length === 0) {
+                    return false;
+                }
+                
+                // Mark path as occupied
+                for (const cell of path) {
+                    occupied.add(this.cellKey(cell));
+                }
+                solution.set(letter, path);
+                
+                // Recurse to next pair
+                if (this.backtrackRoute(pairIndex + 1, solution, occupied, maxLength)) {
+                    return true;
+                }
+                
+                // Backtrack: unmark path
+                for (const cell of path) {
+                    occupied.delete(this.cellKey(cell));
+                }
+                solution.delete(letter);
+                
+                return false;
+            },
+            
+            findPathWithOccupancy(from, to, occupied, maxLength) {
+                // A* pathfinding algorithm
+                const openSet = new PriorityQueue();
+                const cameFrom = new Map();
+                const gScore = new Map();
+                const fScore = new Map();
+                
+                const fromKey = this.cellKey(from);
+                const toKey = this.cellKey(to);
+                
+                gScore.set(fromKey, 0);
+                fScore.set(fromKey, this.manhattanDistance(from, to));
+                openSet.push(from, fScore.get(fromKey));
+                
+                const directions = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+                
+                while (!openSet.isEmpty()) {
+                    const current = openSet.pop();
+                    const currentKey = this.cellKey(current);
+                    
+                    // Check if we've reached the destination
+                    if (current[0] === to[0] && current[1] === to[1]) {
+                        return this.reconstructPath(cameFrom, current);
+                    }
+                    
+                    for (const [dx, dy] of directions) {
+                        const neighbor = [current[0] + dx, current[1] + dy];
+                        
+                        // Check bounds
+                        if (neighbor[0] < 0 || neighbor[0] >= this.size ||
+                            neighbor[1] < 0 || neighbor[1] >= this.size) {
+                            continue;
+                        }
+                        
+                        const neighborKey = this.cellKey(neighbor);
+                        
+                        // Skip if occupied (except destination pin)
+                        if (occupied.has(neighborKey) && 
+                            !(neighbor[0] === to[0] && neighbor[1] === to[1])) {
+                            continue;
+                        }
+                        
+                        // Calculate tentative g score
+                        const tentativeGScore = gScore.get(currentKey) + 1;
+                        
+                        if (!gScore.has(neighborKey) || tentativeGScore < gScore.get(neighborKey)) {
+                            cameFrom.set(neighborKey, current);
+                            gScore.set(neighborKey, tentativeGScore);
+                            fScore.set(neighborKey, tentativeGScore + this.manhattanDistance(neighbor, to));
+                            openSet.push(neighbor, fScore.get(neighborKey));
+                        }
+                    }
+                }
+                
+                return null; // No path found
+            },
+            
+            manhattanDistance(a, b) {
+                return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
+            },
+            
+            reconstructPath(cameFrom, current) {
+                const path = [[...current]];
+                let currentKey = this.cellKey(current);
+                
+                while (cameFrom.has(currentKey)) {
+                    current = cameFrom.get(currentKey);
+                    path.unshift([...current]);
+                    currentKey = this.cellKey(current);
+                }
+                
+                return path;
+            },
+            
+            calculateWireCount(solution) {
+                let count = 0;
+                for (const [letter, path] of solution) {
+                    count += path.length;
+                }
+                return count;
+            },
+            
+            applySolution(solution) {
+                this.wires.clear();
+                for (const [letter, path] of solution) {
+                    this.wires.set(letter, [...path]);
+                }
+                this.render();
+            },
+            
+            generateRandomBoard(size) {
+                // Generate a random board with guaranteed solution
+                // Use a simple method: place pins in a spiral pattern
+                const board = { size: size, pairs: [] };
+                const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+                const used = new Set();
+                
+                // Place pairs around the perimeter
+                const perimeter = Math.min(4, Math.floor(size / 2));
+                for (let i = 0; i < Math.floor(size * size / 6); i++) {
+                    // Alternate between top/bottom/left/right
+                    const side = i % 4;
+                    let from, to;
+                    
+                    switch(side) {
+                        case 0: // top
+                            from = [0, 1 + i % (size - 2)];
+                            to = [size - 1, 1 + (i + perimeter) % (size - 2)];
+                            break;
+                        case 1: // right
+                            from = [1 + i % (size - 2), size - 1];
+                            to = [1 + (i + perimeter) % (size - 2), 0];
+                            break;
+                        case 2: // bottom
+                            from = [size - 1, 1 + i % (size - 2)];
+                            to = [0, 1 + (i + perimeter) % (size - 2)];
+                            break;
+                        case 3: // left
+                            from = [1 + i % (size - 2), 0];
+                            to = [1 + (i + perimeter) % (size - 2), size - 1];
+                            break;
+                    }
+                    
+                    const key1 = `${from[0]},${from[1]}`;
+                    const key2 = `${to[0]},${to[1]}`;
+                    
+                    if (!used.has(key1) && !used.has(key2)) {
+                        used.add(key1);
+                        used.add(key2);
+                        board.pairs.push({
+                            id: letters[i % letters.length],
+                            from: from,
+                            to: to
+                        });
+                    }
+                }
+                
+                // Add some interior pairs
+                for (let i = 0; i < Math.min(4, Math.floor(size * size / 10)); i++) {
+                    from = [Math.floor(size / 4) + i, Math.floor(size / 4)];
+                    to = [Math.floor(size / 4) + i, Math.floor(3 * size / 4)];
+                    
+                    const key1 = `${from[0]},${from[1]}`;
+                    const key2 = `${to[0]},${to[1]}`;
+                    
+                    if (!used.has(key1) && !used.has(key2)) {
+                        used.add(key1);
+                        used.add(key2);
+                        board.pairs.push({
+                            id: letters[(board.pairs.length + i) % letters.length],
+                            from: from,
+                            to: to
+                        });
+                    }
+                }
+                
+                return board;
+            },
+            
+            // ================================================================
+            // Rendering System
+            // ================================================================
+            render() {
+                this.renderGrid();
+                this.renderPins();
+                this.renderWires();
+            },
+            
+            renderGrid() {
+                const grid = document.getElementById('grid');
+                grid.innerHTML = '';
+                
+                const cellSize = Math.min(
+                    window.innerWidth / this.size,
+                    window.innerHeight / this.size
+                );
+                
+                for (let row = 0; row < this.size; row++) {
+                    for (let col = 0; col < this.size; col++) {
+                        const cell = document.createElement('div');
+                        cell.className = 'cell';
+                        cell.style.width = `${cellSize}px`;
+                        cell.style.height = `${cellSize}px`;
+                        cell.style.left = `${col * cellSize}px`;
+                        cell.style.top = `${row * cellSize}px`;
+                        grid.appendChild(cell);
+                    }
+                }
+            },
+            
+            renderPins() {
+                const grid = document.getElementById('grid');
+                
+                // Clear existing pins
+                const oldPins = grid.querySelectorAll('.pin');
+                oldPins.forEach(pin => pin.remove());
+                
+                const cellSize = Math.min(
+                    window.innerWidth / this.size,
+                    window.innerHeight / this.size
+                );
+                
+                // Create pins
+                for (const pair of this.pairs) {
+                    const fromPin = document.createElement('div');
+                    fromPin.className = 'pin';
+                    fromPin.style.left = `${pair.from[1] * cellSize + cellSize / 2 - 18}px`;
+                    fromPin.style.top = `${pair.from[0] * cellSize + cellSize / 2 - 18}px`;
+                    fromPin.style.color = this.colors[pair.id.charCodeAt(0) % this.colors.length];
+                    fromPin.textContent = pair.id;
+                    grid.appendChild(fromPin);
+                    
+                    const toPin = document.createElement('div');
+                    toPin.className = 'pin';
+                    toPin.style.left = `${pair.to[1] * cellSize + cellSize / 2 - 18}px`;
+                    toPin.style.top = `${pair.to[0] * cellSize + cellSize / 2 - 18}px`;
+                    toPin.style.color = this.colors[pair.id.charCodeAt(0) % this.colors.length];
+                    toPin.textContent = pair.id;
+                    grid.appendChild(toPin);
+                }
+            },
+            
+            renderWires() {
+                const grid = document.getElementById('grid');
+                
+                // Clear existing wires
+                const oldWires = grid.querySelectorAll('.wire');
+                oldWires.forEach(wire => wire.remove());
+                
+                const cellSize = Math.min(
+                    window.innerWidth / this.size,
+                    window.innerHeight / this.size
+                );
+                
+                // Create wires
+                for (const [letter, path] of this.wires) {
+                    const color = this.colors[letter.charCodeAt(0) % this.colors.length];
+                    
+                    // Draw wire segments
+                    for (let i = 0; i < path.length - 1; i++) {
+                        const from = path[i];
+                        const to = path[i + 1];
+                        
+                        const wire = document.createElement('div');
+                        wire.className = 'wire';
+                        wire.style.backgroundColor = color;
+                        
+                        const startRow = Math.min(from[0], to[0]);
+                        const startCol = Math.min(from[1], to[1]);
+                        const endRow = Math.max(from[0], to[0]);
+                        const endCol = Math.max(from[1], to[1]);
+                        
+                        if (from[0] === to[0]) {
+                            // Horizontal
+                            wire.style.left = `${startCol * cellSize}px`;
+                            wire.style.top = `${startRow * cellSize + cellSize / 2 - 2}px`;
+                            wire.style.width = `${(endCol - startCol + 1) * cellSize}px`;
+                            wire.style.height = '4px';
+                        } else if (from[1] === to[1]) {
+                            // Vertical
+                            wire.style.left = `${startCol * cellSize + cellSize / 2 - 2}px`;
+                            wire.style.top = `${startRow * cellSize}px`;
+                            wire.style.width = '4px';
+                            wire.style.height = `${(endRow - startRow + 1) * cellSize}px`;
+                        }
+                        
+                        grid.appendChild(wire);
+                    }
+                    
+                    // Add start/end markers to pins
+                    const pinElements = grid.querySelectorAll('.pin');
+                    pinElements.forEach(pin => {
+                        if (pin.textContent === letter) {
+                            pin.classList.add('wire-start');
+                        }
+                    });
+                }
+            },
+            
+            // ================================================================
+            // Manual Routing
+            // ================================================================
+            startX: 0,
+            startY: 0,
+            isDragging: false,
+            currentPath: [],
+            
+            initEvents() {
+                const grid = document.getElementById('grid');
+                
+                // Mouse/touch events for manual routing
+                grid.addEventListener('mousedown', this.handleStart.bind(this));
+                grid.addEventListener('mousemove', this.handleMove.bind(this));
+                grid.addEventListener('mouseup', this.handleEnd.bind(this));
+                grid.addEventListener('touchstart', this.handleStart.bind(this), { passive: false });
+                grid.addEventListener('touchmove', this.handleMove.bind(this), { passive: false });
+                grid.addEventListener('touchend', this.handleEnd.bind(this));
+                
+                window.addEventListener('resize', this.render.bind(this));
+            },
+            
+            handleStart(e) {
+                e.preventDefault();
+                
+                const cellSize = Math.min(
+                    window.innerWidth / this.size,
+                    window.innerHeight / this.size
+                );
+                
+                let clientX, clientY;
+                if (e.touches) {
+                    clientX = e.touches[0].clientX;
+                    clientY = e.touches[0].clientY;
+                } else {
+                    clientX = e.clientX;
+                    clientY = e.clientY;
+                }
+                
+                const rect = document.getElementById('grid').getBoundingClientRect();
+                const col = Math.floor((clientX - rect.left) / cellSize);
+                const row = Math.floor((clientY - rect.top) / cellSize);
+                
+                if (row < 0 || row >= this.size || col < 0 || col >= this.size) return;
+                
+                // Check if we clicked on a pin
+                const pin = document.elementFromPoint(clientX, clientY);
+                if (pin && pin.classList.contains('pin')) {
+                    this.isDragging = true;
+                    this.startX = row;
+                    this.startY = col;
+                    this.currentPath = [[row, col]];
+                    this.clearWires();
+                }
+            },
+            
+            handleMove(e) {
+                if (!this.isDragging) return;
+                
+                e.preventDefault();
+                
+                const cellSize = Math.min(
+                    window.innerWidth / this.size,
+                    window.innerHeight / this.size
+                );
+                
+                let clientX, clientY;
+                if (e.touches) {
+                    clientX = e.touches[0].clientX;
+                    clientY = e.touches[0].clientY;
+                } else {
+                    clientX = e.clientX;
+                    clientY = e.clientY;
+                }
+                
+                const rect = document.getElementById('grid').getBoundingClientRect();
+                const col = Math.floor((clientX - rect.left) / cellSize);
+                const row = Math.floor((clientY - rect.top) / cellSize);
+                
+                if (row < 0 || row >= this.size || col < 0 || col >= this.size) return;
+                
+                // Check if we're moving to an adjacent cell
+                const last = this.currentPath[this.currentPath.length - 1];
+                if (Math.abs(row - last[0]) + Math.abs(col - last[1]) !== 1) return;
+                
+                // Check if cell is already occupied by another wire
+                const key = this.cellKey([row, col]);
+                for (const [letter, path] of this.wires) {
+                    for (const cell of path) {
+                        if (this.cellKey(cell) === key) {
+                            return; // Refuse to enter occupied cell
+                        }
+                    }
+                }
+                
+                // Add to path
+                this.currentPath.push([row, col]);
+                
+                // Check if we've reached a pin
+                for (const pair of this.pairs) {
+                    if ((row === pair.from[0] && col === pair.from[1]) ||
+                        (row === pair.to[0] && col === pair.to[1])) {
+                        // Check if it's the matching pin
+                        if ((this.startX === pair.from[0] && this.startY === pair.from[1] &&
+                             row === pair.to[0] && col === pair.to[1]) ||
+                            (this.startX === pair.to[0] && this.startY === pair.to[1] &&
+                             row === pair.from[0] && col === pair.from[1])) {
+                            // Complete the wire
+                            const letter = pair.id;
+                            this.wires.set(letter, [...this.currentPath]);
+                            this.isDragging = false;
+                            this.render();
+                            this.updateStatus(`Connected ${letter}`);
+                            return;
+                        }
+                    }
+                }
+                
+                this.render();
+            },
+            
+            handleEnd(e) {
+                if (!this.isDragging) return;
+                
+                e.preventDefault();
+                
+                const cellSize = Math.min(
+                    window.innerWidth / this.size,
+                    window.innerHeight / this.size
+                );
+                
+                let clientX, clientY;
+                if (e.changedTouches) {
+                    clientX = e.changedTouches[0].clientX;
+                    clientY = e.changedTouches[0].clientY;
+                } else {
+                    clientX = e.clientX;
+                    clientY = e.clientY;
+                }
+                
+                const rect = document.getElementById('grid').getBoundingClientRect();
+                const col = Math.floor((clientX - rect.left) / cellSize);
+                const row = Math.floor((clientY - rect.top) / cellSize);
+                
+                if (row >= 0 && row < this.size && col >= 0 && col < this.size) {
+                    // If we didn't connect to a pin, remove the wire
+                    this.isDragging = false;
+                    this.clearWires();
+                    this.render();
+                }
+            },
+            
+            clearWires() {
+                this.wires.clear();
+                this.render();
+            },
+            
+            clear() {
+                this.wires.clear();
+                this.render();
+            },
+            
+            // ================================================================
+            // Solver Animation
+            // ================================================================
+            animateSolver(timestamp) {
+                if (!this.isSolving) return;
+                
+                const elapsed = timestamp - this.startTime;
+                
+                // Update solver info
+                const percent = Math.min(100, (elapsed / 20000) * 100);
+                this.updateSolverInfo(percent, this.bestWireCount);
+                
+                if (this.bestSolution) {
+                    // Apply best solution so far
+                    this.applySolution(this.bestSolution);
+                    
+                    // Pulse all wires
+                    this.pulseWires();
+                    this.isSolving = false;
+                    this.clearSolverInfo();
+                    this.updateStatus(`ROUTED - ${elapsed.toFixed(0)}ms, ${this.bestWireCount} cells`);
+                    return;
+                }
+                
+                // Try to improve solution with different routing orders
+                if (elapsed < 19500) {
+                    for (let attempt = 0; attempt < 3; attempt++) {
+                        // Shuffle pairs for different routing order
+                        const shuffledPairs = [...this.pairs].sort(() => Math.random() - 0.5);
+                        const tempPairs = this.pairs;
+                        this.pairs = shuffledPairs;
+                        
+                        const solution = this.findSolution(this.size * 8);
+                        if (solution) {
+                            const wireCount = this.calculateWireCount(solution);
+                            if (wireCount < this.bestWireCount) {
+                                this.bestSolution = solution;
+                                this.bestWireCount = wireCount;
+                            }
+                        }
+                        
+                        this.pairs = tempPairs;
+                    }
+                }
+                
+                // Continue animation
+                if (elapsed < 20000) {
+                    this.animationId = requestAnimationFrame(this.animateSolver.bind(this));
+                } else {
+                    this.isSolving = false;
+                    this.clearSolverInfo();
+                    this.updateStatus('NO ROUTE FOUND');
+                }
+            },
+            
+            pulseWires() {
+                const grid = document.getElementById('grid');
+                const wires = grid.querySelectorAll('.wire');
+                wires.forEach(wire => wire.classList.add('pulse'));
+                
+                setTimeout(() => {
+                    wires.forEach(wire => wire.classList.remove('pulse'));
+                }, 1000);
+            },
+            
+            updateSolverInfo(percent, wireCount) {
+                const info = document.getElementById('solver-info');
+                info.style.display = 'block';
+                info.textContent = `Solving... ${percent.toFixed(1)}% (${wireCount || 0} cells)`;
+            },
+            
+            showSolverInfo() {
+                const info = document.getElementById('solver-info');
+                info.style.display = 'block';
+                info.textContent = 'Solving... 0.0% (0 cells)';
+            },
+            
+            clearSolverInfo() {
+                const info = document.getElementById('solver-info');
+                info.style.display = 'none';
+            },
+            
+            updateStatus(text) {
+                document.getElementById('status').textContent = text;
+            },
+            
+            cellKey(cell) {
+                return `${cell[0]},${cell[1]}`;
+            }
+        };
+        
+        // ====================================================================
+        // Initialize
+        // ====================================================================
+        window.addEventListener('load', () => {
+            // Set up controls
+            document.getElementById('route-all').addEventListener('click', () => {
+                router.solveBoard(true);
+            });
+            
+            document.getElementById('new-board').addEventListener('click', () => {
+                const size = parseInt(document.getElementById('size').value);
+                const board = router.generateRandomBoard(size);
+                router.loadBoard(board);
+                router.updateStatus(`New ${size}×${size} board`);
+            });
+            
+            document.getElementById('clear').addEventListener('click', () => {
+                router.clearWires();
+                router.updateStatus('Cleared');
+            });
+            
+            // Initialize with a random board
+            const board = router.generateRandomBoard(6);
+            router.loadBoard(board);
+            router.initEvents();
+        });
+    </script>
+</body>
+</html>

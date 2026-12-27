@@ -1,0 +1,1437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The Heist - Vault Breach</title>
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    
+    body {
+      font-family: 'Arial', sans-serif;
+      background: linear-gradient(135deg, #0a0a2a, #1a1a4a);
+      color: #fff;
+      overflow: hidden;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    
+    .vault-container {
+      position: relative;
+      width: 100%;
+      height: 100vh;
+      overflow: hidden;
+    }
+    
+    .vault-walls {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: url('data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="%23111"/><path d="M0,0 L100,0 L100,10 L90,10 L90,20 L100,20 L100,30 L90,30 L90,40 L100,40 L100,50 L90,50 L90,60 L100,60 L100,70 L90,70 L90,80 L100,80 L100,90 L0,90 L0,80 L10,80 L10,70 L0,70 L0,60 L10,60 L10,50 L0,50 L0,40 L10,40 L10,30 L0,30 L0,20 L10,20 L10,10 Z" fill="%23333"/></svg>') repeat;
+      background-size: 50px 50px;
+      filter: brightness(0.8);
+    }
+    
+    .vault-door {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 400px;
+      height: 600px;
+      background: linear-gradient(to bottom, #555, #333);
+      border: 20px solid #222;
+      border-radius: 20px;
+      box-shadow: 0 0 50px rgba(0, 0, 0, 0.8);
+      overflow: hidden;
+    }
+    
+    .door-handle {
+      position: absolute;
+      top: 50%;
+      left: -20px;
+      transform: translateY(-50%);
+      width: 40px;
+      height: 80px;
+      background: #8B4513;
+      border-radius: 10px;
+    }
+    
+    .lock-display {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 300px;
+      height: 200px;
+      background: rgba(0, 0, 0, 0.7);
+      border: 2px solid #4466ff;
+      border-radius: 10px;
+      padding: 20px;
+      display: none;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+    }
+    
+    .lock-type {
+      font-size: 24px;
+      font-weight: bold;
+      margin-bottom: 10px;
+      color: #4466ff;
+      text-shadow: 0 0 10px rgba(68, 102, 255, 0.5);
+    }
+    
+    .lock-animation {
+      width: 100%;
+      height: 100px;
+      margin: 10px 0;
+      position: relative;
+    }
+    
+    .controls {
+      position: absolute;
+      bottom: 30px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      gap: 15px;
+      z-index: 100;
+    }
+    
+    .control-btn {
+      padding: 12px 24px;
+      background: linear-gradient(to bottom, #4466ff, #2244dd);
+      color: white;
+      border: none;
+      border-radius: 25px;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+      transition: all 0.3s;
+      box-shadow: 0 4px 15px rgba(68, 102, 255, 0.4);
+    }
+    
+    .control-btn:hover {
+      transform: translateY(-3px);
+      box-shadow: 0 6px 20px rgba(68, 102, 255, 0.6);
+    }
+    
+    .control-btn:active {
+      transform: translateY(1px);
+    }
+    
+    .mute-btn {
+      position: absolute;
+      top: 20px;
+      right: 20px;
+      padding: 10px 20px;
+      background: linear-gradient(to bottom, #ff6666, #dd4444);
+      border: none;
+      border-radius: 20px;
+      color: white;
+      font-weight: bold;
+      z-index: 100;
+    }
+    
+    .status-bar {
+      position: absolute;
+      bottom: 10px;
+      left: 20px;
+      font-size: 14px;
+      color: #aaa;
+    }
+    
+    .progress-container {
+      position: absolute;
+      bottom: 60px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 300px;
+      height: 10px;
+      background: rgba(255, 255, 255, 0.2);
+      border-radius: 5px;
+      overflow: hidden;
+    }
+    
+    .progress-bar {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(to right, #4466ff, #6688ff);
+      transition: width 0.3s;
+    }
+    
+    /* Keypad lock styles */
+    .keypad-display {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+    
+    .keypad-numbers {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-bottom: 15px;
+    }
+    
+    .keypad-btn {
+      width: 60px;
+      height: 60px;
+      background: #333;
+      color: #4466ff;
+      border: 2px solid #4466ff;
+      border-radius: 50%;
+      font-size: 24px;
+      font-weight: bold;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: all 0.2s;
+    }
+    
+    .keypad-btn:hover {
+      background: #4466ff;
+      color: white;
+      transform: scale(1.1);
+    }
+    
+    .keypad-sequence {
+      font-size: 20px;
+      font-family: monospace;
+      color: #44ff66;
+      letter-spacing: 2px;
+    }
+    
+    /* Cipher lock styles */
+    .cipher-text {
+      font-family: 'Courier New', monospace;
+      font-size: 18px;
+      letter-spacing: 1px;
+      line-height: 1.5;
+      margin: 10px 0;
+      color: #ffcc66;
+      text-align: left;
+      max-width: 280px;
+    }
+    
+    /* Dials lock styles */
+    .dials-grid {
+      display: grid;
+      gap: 5px;
+    }
+    
+    .dial-row {
+      display: flex;
+      gap: 5px;
+    }
+    
+    .dial {
+      width: 40px;
+      height: 40px;
+      background: linear-gradient(to bottom, #555, #222);
+      border: 2px solid #4466ff;
+      border-radius: 5px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: white;
+      font-weight: bold;
+      cursor: pointer;
+      transition: all 0.3s;
+    }
+    
+    .dial:hover {
+      transform: scale(1.1);
+      border-color: #6688ff;
+    }
+    
+    .dial.active {
+      background: linear-gradient(to bottom, #4466ff, #2244dd);
+    }
+    
+    /* Picture lock styles */
+    .picture-grid {
+      display: grid;
+      gap: 2px;
+      margin: 10px 0;
+    }
+    
+    .picture-row {
+      display: flex;
+      gap: 2px;
+    }
+    
+    .picture-cell {
+      width: 10px;
+      height: 10px;
+      background: #444;
+      border: 1px solid #222;
+    }
+    
+    .picture-cell.filled {
+      background: #6688ff;
+    }
+    
+    /* Lasers lock styles */
+    .laser-container {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+    
+    .laser-grid {
+      display: grid;
+      grid-template-columns: repeat(10, 1fr);
+      gap: 2px;
+      margin: 0 auto;
+    }
+    
+    .laser-cell {
+      aspect-ratio: 1;
+      background: #111;
+      border: 1px solid #333;
+      position: relative;
+      overflow: hidden;
+    }
+    
+    .laser-cell.wall {
+      background: #333;
+    }
+    
+    .laser-cell.crystal {
+      background: #44ff66;
+    }
+    
+    .laser-cell.empty {
+      background: #222;
+    }
+    
+    .laser-cell.mirror {
+      background: #666;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 24px;
+      color: #4466ff;
+    }
+    
+    .laser-beam {
+      position: absolute;
+      background: linear-gradient(to right, transparent, #ff6666);
+      mix-blend-mode: screen;
+      pointer-events: none;
+    }
+    
+    .beam-segment {
+      position: absolute;
+      height: 3px;
+      border-radius: 2px;
+    }
+    
+    /* Guards lock styles */
+    .guards-grid {
+      display: grid;
+      gap: 2px;
+      margin: 0 auto;
+    }
+    
+    .guards-row {
+      display: flex;
+      gap: 2px;
+    }
+    
+    .guards-cell {
+      width: 30px;
+      height: 30px;
+      background: #333;
+      border: 1px solid #555;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    
+    .guards-cell.start { background: #66ff66; }
+    .guards-cell.exit { background: #ff6666; }
+    .guards-cell.wall { background: #222; }
+    .guards-cell.floor { background: #111; }
+    
+    .guards-cell .player {
+      width: 20px;
+      height: 20px;
+      background: #ffcc66;
+      border-radius: 50%;
+      position: relative;
+    }
+    
+    .guards-cell .guard {
+      width: 20px;
+      height: 20px;
+      background: #ff6666;
+      border-radius: 50%;
+    }
+    
+    .vision-cone {
+      position: absolute;
+      background: rgba(255, 102, 102, 0.2);
+      pointer-events: none;
+    }
+    
+    /* Crates lock styles */
+    .crates-grid {
+      display: grid;
+      gap: 2px;
+      margin: 0 auto;
+    }
+    
+    .crates-row {
+      display: flex;
+      gap: 2px;
+    }
+    
+    .crates-cell {
+      width: 30px;
+      height: 30px;
+      background: #333;
+      border: 1px solid #555;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    
+    .crates-cell.wall { background: #222; }
+    .crates-cell.floor { background: #111; }
+    .crates-cell.target { background: #44ff66; }
+    
+    .crates-cell .player {
+      width: 20px;
+      height: 20px;
+      background: #ffcc66;
+      border-radius: 50%;
+    }
+    
+    .crates-cell .crate {
+      width: 25px;
+      height: 25px;
+      background: #6688ff;
+      border-radius: 3px;
+    }
+    
+    .crate.on-target {
+      background: #44ff66;
+    }
+    
+    /* Loot lock styles */
+    .loot-display {
+      background: rgba(0, 0, 0, 0.8);
+      border: 2px solid #ffcc66;
+    }
+    
+    .loot-items {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      justify-content: center;
+    }
+    
+    .loot-item {
+      width: 60px;
+      height: 80px;
+      background: #333;
+      border: 2px solid #ffcc66;
+      border-radius: 5px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      color: white;
+    }
+    
+    .loot-item.selected {
+      background: #ffcc66;
+      color: #333;
+    }
+    
+    .loot-title {
+      font-size: 20px;
+      margin-bottom: 15px;
+      color: #ffcc66;
+    }
+    
+    /* Gold vault */
+    .gold-vault {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: linear-gradient(45deg, #DAA520, #FFD700, #FFA500);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      opacity: 0;
+      transition: opacity 1s;
+    }
+    
+    .gold-content {
+      text-align: center;
+      color: #8B4513;
+      text-shadow: 3px 3px 5px rgba(0, 0, 0, 0.5);
+    }
+    
+    .gold-text {
+      font-size: 72px;
+      font-weight: bold;
+      margin-bottom: 30px;
+    }
+    
+    .success-message {
+      font-size: 48px;
+      font-weight: bold;
+      color: #8B4513;
+      text-shadow: 2px 2px 4px rgba(255, 255, 255, 0.7);
+      animation: pulse 2s infinite;
+    }
+    
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.05); }
+    }
+    
+    /* Animation for door opening */
+    @keyframes doorOpen {
+      0% { transform: translate(-50%, -50%) rotateY(0deg); }
+      100% { transform: translate(-50%, -50%) rotateY(90deg); }
+    }
+    
+    .door-open {
+      animation: doorOpen 2s ease-out forwards;
+    }
+  </style>
+</head>
+<body>
+  <div class="vault-container">
+    <div class="vault-walls"></div>
+    <div class="vault-door" id="vaultDoor">
+      <div class="door-handle"></div>
+    </div>
+    
+    <!-- Lock 1: Keypad -->
+    <div class="lock-display" id="lock1">
+      <div class="lock-type">KEYPAD LOCK</div>
+      <div class="lock-animation">
+        <div class="keypad-display">
+          <div class="keypad-numbers">
+            <div class="keypad-btn">1</div><div class="keypad-btn">2</div><div class="keypad-btn">3</div>
+            <div class="keypad-btn">4</div><div class="keypad-btn">5</div><div class="keypad-btn">6</div>
+            <div class="keypad-btn">7</div><div class="keypad-btn">8</div><div class="keypad-btn">9</div>
+          </div>
+          <div class="keypad-sequence" id="keypadSequence">CODE: ---</div>
+        </div>
+      </div>
+    </div>
+    
+    <!-- Lock 2: Cipher -->
+    <div class="lock-display" id="lock2">
+      <div class="lock-type">CIPHER LOCK</div>
+      <div class="lock-animation">
+        <div class="cipher-text" id="cipherText">ENCRYPTED MESSAGE</div>
+      </div>
+    </div>
+    
+    <!-- Lock 3: Dials -->
+    <div class="lock-display" id="lock3">
+      <div class="lock-type">DIALS LOCK</div>
+      <div class="lock-animation">
+        <div class="dials-grid" id="dialsGrid"></div>
+      </div>
+    </div>
+    
+    <!-- Lock 4: Picture (Nonogram) -->
+    <div class="lock-display" id="lock4">
+      <div class="lock-type">NONOGRAM LOCK</div>
+      <div class="lock-animation">
+        <div style="display: flex; gap: 20px;">
+          <div>
+            <div style="font-size: 12px; margin-bottom: 5px;">Rows:</div>
+            <div class="picture-grid" id="nonogramRows"></div>
+          </div>
+          <div>
+            <div style="font-size: 12px; margin-bottom: 5px;">Cols:</div>
+            <div class="picture-grid" id="nonogramCols"></div>
+          </div>
+        </div>
+        <div class="picture-grid" id="nonogramSolution" style="margin-top: 10px;"></div>
+      </div>
+    </div>
+    
+    <!-- Lock 5: Lasers -->
+    <div class="lock-display" id="lock5">
+      <div class="lock-type">LASERS LOCK</div>
+      <div class="lock-animation">
+        <div class="laser-container">
+          <div class="laser-grid" id="laserGrid"></div>
+        </div>
+      </div>
+    </div>
+    
+    <!-- Lock 6: Guards -->
+    <div class="lock-display" id="lock6">
+      <div class="lock-type">GUARDS LOCK</div>
+      <div class="lock-animation">
+        <div class="guards-grid" id="guardsGrid"></div>
+        <div style="margin-top: 10px; font-size: 14px; color: #aaa;">Find path to exit without being seen</div>
+      </div>
+    </div>
+    
+    <!-- Lock 7: Crates (Sokoban) -->
+    <div class="lock-display" id="lock7">
+      <div class="lock-type">CRATES LOCK</div>
+      <div class="lock-animation">
+        <div class="crates-grid" id="cratesGrid"></div>
+        <div style="margin-top: 10px; font-size: 14px; color: #aaa;">Push crates onto targets</div>
+      </div>
+    </div>
+    
+    <!-- Lock 8: Loot -->
+    <div class="lock-display" id="lock8">
+      <div class="lock-type">LOOT LOCK</div>
+      <div class="lock-animation">
+        <div class="loot-title">CHOOSE YOUR LOOT</div>
+        <div class="loot-items" id="lootItems"></div>
+      </div>
+    </div>
+    
+    <!-- Gold Vault - Final Success -->
+    <div class="gold-vault" id="goldVault">
+      <div class="gold-content">
+        <div class="gold-text">🏆 VAULT OPEN 🏆</div>
+        <div class="success-message">HEIST COMPLETE</div>
+      </div>
+    </div>
+    
+    <div class="controls">
+      <button class="control-btn" id="playBtn">▶ Play</button>
+      <button class="control-btn" id="pauseBtn">⏸ Pause</button>
+      <button class="control-btn" id="skipBtn">⏭ Skip</button>
+      <button class="control-btn" id="restartBtn">🔄 Restart</button>
+    </div>
+    
+    <button class="mute-btn" id="muteBtn">🔊 Mute</button>
+    
+    <div class="status-bar" id="statusBar">Ready to crack the vault...</div>
+    <div class="progress-container">
+      <div class="progress-bar" id="progressBar"></div>
+    </div>
+  </div>
+
+  <script>
+    // Audio context for sound
+    let audioContext = null;
+    let soundEnabled = true;
+    
+    // Initialize audio
+    function initAudio() {
+      if (audioContext) return;
+      
+      try {
+        audioContext = new (window.AudioContext || window.webkitAudioContext)();
+      } catch (e) {
+        console.log('Audio not supported');
+        soundEnabled = false;
+      }
+    }
+    
+    // Play sound
+    function playSound(frequency, duration) {
+      if (!soundEnabled || !audioContext) return;
+      
+      const oscillator = audioContext.createOscillator();
+      const gainNode = audioContext.createGain();
+      
+      oscillator.connect(gainNode);
+      gainNode.connect(audioContext.destination);
+      
+      oscillator.type = 'sine';
+      oscillator.frequency.value = frequency;
+      gainNode.gain.value = 0.1;
+      
+      oscillator.start();
+      oscillator.stop(audioContext.currentTime + duration);
+    }
+    
+    // Load crack.js
+    let crack = null;
+    
+    // Sample locks
+    const sampleLocks = [
+      { type: 'keypad', seen: [123, 456, 789] },
+      { type: 'cipher', text: 'KHOOR ZRUOG' },
+      { type: 'dials', n: 2, grid: [[1, 2], [3, 4]] },
+      { type: 'picture', rows: [[2], [1, 1], [2]], cols: [[1, 1], [2], [1, 1]] },
+      { type: 'lasers', grid: [[".*."], ["###"], [".*."]], mirrors: 1 },
+      { type: 'guards', grid: [["S.#"], [".#."], ["#.E"]], guards: [{path: [[0,0], [0,0]]}] },
+      { type: 'crates', grid: [["@$"], [".E"]] },
+      { type: 'loot', weight: 10, volume: 10, items: [
+        {w: 5, v: 5, gold: 10},
+        {w: 3, v: 3, gold: 7},
+        {w: 8, v: 8, gold: 15}
+      ]}
+    ];
+    
+    // Hidden locks (medium/hard)
+    const hiddenLocks = [
+      { type: 'keypad', seen: [5678, 9012, 3456] },
+      { type: 'cipher', text: 'ZLOFRQ JHQLF' },
+      { type: 'dials', n: 3, grid: [[1,0,2],[3,4,1],[0,2,3]] },
+      { type: 'picture', rows: [[1],[3],[1,1],[3],[1]], cols: [[1,1],[3],[1],[3],[1,1]] },
+      { type: 'lasers', grid: [
+        [".*.#.**."],
+        ["#....#."],
+        [".#.*.#."],
+        ["#....#."],
+        [".*.#.**."]
+      ], mirrors: 3 },
+      { type: 'guards', grid: [
+        "S....#...",
+        ".....#...",
+        "..#..#...",
+        "...#.#...",
+        "....E...."
+      ], guards: [
+        {path: [[0,0],[0,1],[0,2],[0,3],[1,3],[2,3],[2,2],[2,1]]},
+        {path: [[4,4],[4,3],[4,2],[3,2],[2,2],[2,3],[3,3],[3,4]]}
+      ]},
+      { type: 'crates', grid: [
+        "@$.$...",
+        "..$...E"
+      ]},
+      { type: 'loot', weight: 50, volume: 40, items: [
+        {w: 10, v: 5, gold: 50},
+        {w: 15, v: 8, gold: 75},
+        {w: 20, v: 10, gold: 100},
+        {w: 5, v: 3, gold: 30},
+        {w: 25, v: 15, gold: 120}
+      ]}
+    ];
+    
+    // Current state
+    let currentLockIndex = 0;
+    let isPlaying = false;
+    let animationIntervals = [];
+    let startTime = 0;
+    let pauseTime = 0;
+    let totalElapsed = 0;
+    let allLocks = [...sampleLocks, ...hiddenLocks];
+    
+    // Load crack.js
+    const script = document.createElement('script');
+    script.src = 'crack.js';
+    script.onload = function() {
+      crack = window.crack || globalThis.crack;
+      if (!crack) {
+        console.error('crack.js loaded but crack function not found');
+      }
+    };
+    document.head.appendChild(script);
+    
+    // DOM elements
+    const lockDisplays = [
+      document.getElementById('lock1'),
+      document.getElementById('lock2'),
+      document.getElementById('lock3'),
+      document.getElementById('lock4'),
+      document.getElementById('lock5'),
+      document.getElementById('lock6'),
+      document.getElementById('lock7'),
+      document.getElementById('lock8')
+    ];
+    
+    const statusBar = document.getElementById('statusBar');
+    const progressBar = document.getElementById('progressBar');
+    const playBtn = document.getElementById('playBtn');
+    const pauseBtn = document.getElementById('pauseBtn');
+    const skipBtn = document.getElementById('skipBtn');
+    const restartBtn = document.getElementById('restartBtn');
+    const muteBtn = document.getElementById('muteBtn');
+    const vaultDoor = document.getElementById('vaultDoor');
+    const goldVault = document.getElementById('goldVault');
+    
+    // Event listeners
+    playBtn.addEventListener('click', startHeist);
+    pauseBtn.addEventListener('click', pauseHeist);
+    skipBtn.addEventListener('click', skipLock);
+    restartBtn.addEventListener('click', restartHeist);
+    muteBtn.addEventListener('click', toggleMute);
+    
+    // Control functions
+    function startHeist() {
+      if (!crack) {
+        statusBar.textContent = 'Loading crack.js...';
+        setTimeout(startHeist, 500);
+        return;
+      }
+      
+      if (isPlaying) return;
+      
+      initAudio();
+      playSound(440, 0.2);
+      
+      isPlaying = true;
+      playBtn.style.display = 'none';
+      pauseBtn.style.display = 'inline-block';
+      
+      startTime = performance.now() - totalElapsed;
+      playbackLoop();
+    }
+    
+    function pauseHeist() {
+      isPlaying = false;
+      pauseTime = performance.now();
+      playBtn.style.display = 'inline-block';
+      pauseBtn.style.display = 'none';
+      playSound(220, 0.2);
+    }
+    
+    function skipLock() {
+      if (!isPlaying) return;
+      
+      // Complete current lock instantly
+      playSound(880, 0.3);
+      setTimeout(completeCurrentLock, 500);
+    }
+    
+    function restartHeist() {
+      // Stop all animations
+      animationIntervals.forEach(clearInterval);
+      animationIntervals = [];
+      
+      // Reset UI
+      isPlaying = false;
+      currentLockIndex = 0;
+      totalElapsed = 0;
+      
+      playBtn.style.display = 'inline-block';
+      pauseBtn.style.display = 'none';
+      
+      // Hide all locks and gold vault
+      lockDisplays.forEach(display => display.style.display = 'none');
+      goldVault.style.display = 'none';
+      vaultDoor.className = 'vault-door';
+      
+      statusBar.textContent = 'Heist restarted. Click Play to begin.';
+      progressBar.style.width = '0%';
+      
+      playSound(220, 0.2);
+    }
+    
+    function toggleMute() {
+      soundEnabled = !soundEnabled;
+      muteBtn.textContent = soundEnabled ? '🔊 Mute' : '🔇 Unmute';
+      playSound(440, 0.1);
+    }
+    
+    // Main playback loop
+    function playbackLoop() {
+      if (!isPlaying) return;
+      
+      const now = performance.now();
+      const elapsed = now - startTime;
+      
+      // Update progress (8 locks total)
+      const progress = (currentLockIndex / allLocks.length) * 100;
+      progressBar.style.width = progress + '%';
+      
+      // Check if we should switch to next lock
+      const lockDuration = 10000; // 10 seconds per lock
+      if (elapsed >= currentLockIndex * lockDuration && currentLockIndex < allLocks.length) {
+        playSound(523, 0.3); // C4
+        setTimeout(() => {
+          completeCurrentLock();
+          currentLockIndex++;
+          
+          if (currentLockIndex < allLocks.length) {
+            startLockAnimation(currentLockIndex);
+          } else {
+            // All locks complete - show gold vault
+            showGoldVault();
+          }
+        }, 100);
+      }
+      
+      if (isPlaying) {
+        requestAnimationFrame(playbackLoop);
+      }
+    }
+    
+    function startLockAnimation(index) {
+      const lock = allLocks[index];
+      const display = lockDisplays[index];
+      
+      // Hide all locks first
+      lockDisplays.forEach(d => d.style.display = 'none');
+      
+      // Show current lock
+      display.style.display = 'flex';
+      
+      // Reset any previous animation state
+      switch (lock.type) {
+        case 'keypad':
+          keypadAnimation(lock);
+          break;
+        case 'cipher':
+          cipherAnimation(lock);
+          break;
+        case 'dials':
+          dialsAnimation(lock);
+          break;
+        case 'picture':
+          pictureAnimation(lock);
+          break;
+        case 'lasers':
+          lasersAnimation(lock);
+          break;
+        case 'guards':
+          guardsAnimation(lock);
+          break;
+        case 'crates':
+          cratesAnimation(lock);
+          break;
+        case 'loot':
+          lootAnimation(lock);
+          break;
+      }
+    }
+    
+    function completeCurrentLock() {
+      const lock = allLocks[currentLockIndex];
+      const answer = crack(lock);
+      
+      playSound(659, 0.2); // E5
+      
+      statusBar.textContent = `Lock ${currentLockIndex + 1} (${lock.type}) cracked! ${answer}`;
+      
+      // Hide lock display (will show next one in playbackLoop)
+      lockDisplays[currentLockIndex].style.display = 'none';
+    }
+    
+    function showGoldVault() {
+      playSound(784, 2); // G5 - long sound
+      
+      // Open vault door
+      vaultDoor.className = 'vault-door door-open';
+      setTimeout(() => {
+        goldVault.style.display = 'flex';
+        playSound(988, 2); // High C
+      }, 2000);
+    }
+    
+    // Individual lock animations
+    
+    function keypadAnimation(lock) {
+      const sequenceEl = document.getElementById('keypadSequence');
+      let sequence = '';
+      
+      const answer = crack(lock);
+      if (Array.isArray(answer)) {
+        sequence = answer.map(n => n.toString()).join(' ');
+      }
+      
+      sequenceEl.textContent = 'CODE: ' + sequence;
+      
+      // Add button click effects
+      const buttons = document.querySelectorAll('.keypad-btn');
+      buttons.forEach(btn => {
+        btn.addEventListener('click', () => {
+          btn.style.transform = 'scale(0.9)';
+          setTimeout(() => btn.style.transform = 'scale(1)', 100);
+          playSound(880, 0.1); // A5
+        });
+      });
+    }
+    
+    function cipherAnimation(lock) {
+      const textEl = document.getElementById('cipherText');
+      let cipherText = lock.text || '';
+      
+      // Decrypt to show answer
+      const answer = crack(lock);
+      if (typeof answer === 'string') {
+        cipherText = answer;
+      }
+      
+      // Animate decryption
+      let displayed = '';
+      let i = 0;
+      
+      const interval = setInterval(() => {
+        if (i < cipherText.length) {
+          displayed += cipherText[i];
+          textEl.textContent = displayed + (i % 2 === 0 ? '_' : '');
+          i++;
+          playSound(587, 0.05); // D5
+        } else {
+          clearInterval(interval);
+          textEl.textContent = cipherText;
+        }
+      }, 150);
+      
+      animationIntervals.push(interval);
+    }
+    
+    function dialsAnimation(lock) {
+      const gridEl = document.getElementById('dialsGrid');
+      gridEl.innerHTML = '';
+      
+      const n = lock.n;
+      const answer = crack(lock);
+      
+      // Create grid
+      for (let row = 0; row < n; row++) {
+        const rowEl = document.createElement('div');
+        rowEl.className = 'dial-row';
+        
+        for (let col = 0; col < n; col++) {
+          const dialEl = document.createElement('div');
+          dialEl.className = 'dial';
+          dialEl.textContent = lock.grid[row][col];
+          
+          // Click to rotate
+          dialEl.addEventListener('click', () => {
+            const newVal = (lock.grid[row][col] + 1) % 5;
+            lock.grid[row][col] = newVal;
+            dialEl.textContent = newVal;
+            playSound(698, 0.1); // F5
+          });
+          
+          rowEl.appendChild(dialEl);
+        }
+        
+        gridEl.appendChild(rowEl);
+      }
+      
+      // Animate solution
+      if (answer && Array.isArray(answer)) {
+        let step = 0;
+        const totalSteps = answer.flat().reduce((sum, val) => sum + val, 0);
+        
+        const interval = setInterval(() => {
+          if (step >= totalSteps) {
+            clearInterval(interval);
+            return;
+          }
+          
+          // Find first non-zero press
+          for (let r = 0; r < n; r++) {
+            for (let c = 0; c < n; c++) {
+              if (answer[r][c] > 0) {
+                answer[r][c]--;
+                const val = (lock.grid[r][c] + 1) % 5;
+                lock.grid[r][c] = val;
+                gridEl.children[r].children[c].textContent = val;
+                break;
+              }
+            }
+          }
+          
+          step++;
+          playSound(784, 0.05); // G5
+        }, 300);
+        
+        animationIntervals.push(interval);
+      }
+    }
+    
+    function pictureAnimation(lock) {
+      const rowsEl = document.getElementById('nonogramRows');
+      const colsEl = document.getElementById('nonogramCols');
+      const solutionEl = document.getElementById('nonogramSolution');
+      
+      // Clear
+      rowsEl.innerHTML = '';
+      colsEl.innerHTML = '';
+      solutionEl.innerHTML = '';
+      
+      // Draw row clues
+      for (const clue of lock.rows) {
+        const clueEl = document.createElement('div');
+        clueEl.style.fontSize = '10px';
+        clueEl.textContent = clue.join(' ');
+        clueEl.style.marginBottom = '5px';
+        rowsEl.appendChild(clueEl);
+      }
+      
+      // Draw column clues
+      for (const clue of lock.cols) {
+        const clueEl = document.createElement('div');
+        clueEl.style.fontSize = '10px';
+        clueEl.textContent = clue.join(' ');
+        colsEl.appendChild(clueEl);
+      }
+      
+      // Animate solution
+      const answer = crack(lock);
+      if (answer && Array.isArray(answer)) {
+        let rowIdx = 0;
+        
+        const interval = setInterval(() => {
+          if (rowIdx >= answer.length) {
+            clearInterval(interval);
+            return;
+          }
+          
+          const row = answer[rowIdx];
+          const rowDiv = document.createElement('div');
+          rowDiv.className = 'picture-row';
+          
+          for (const cell of row) {
+            const cellEl = document.createElement('div');
+            cellEl.className = 'picture-cell' + (cell === '#' ? ' filled' : '');
+            rowDiv.appendChild(cellEl);
+          }
+          
+          solutionEl.appendChild(rowDiv);
+          rowIdx++;
+          playSound(880, 0.1); // A5
+        }, 500);
+        
+        animationIntervals.push(interval);
+      }
+    }
+    
+    function lasersAnimation(lock) {
+      const gridEl = document.getElementById('laserGrid');
+      gridEl.innerHTML = '';
+      gridEl.style.gridTemplateColumns = `repeat(${lock.grid[0].length}, 1fr)`;
+      
+      // Create grid
+      for (let r = 0; r < lock.grid.length; r++) {
+        for (let c = 0; c < lock.grid[r].length; c++) {
+          const cellEl = document.createElement('div');
+          cellEl.className = 'laser-cell';
+          
+          const cellType = lock.grid[r][c];
+          if (cellType === '#') {
+            cellEl.classList.add('wall');
+          } else if (cellType === '*') {
+            cellEl.classList.add('crystal');
+          } else {
+            cellEl.classList.add('empty');
+          }
+          
+          gridEl.appendChild(cellEl);
+        }
+      }
+      
+      // Animate beam and mirrors
+      const answer = crack(lock);
+      if (answer && Array.isArray(answer)) {
+        const cells = gridEl.children;
+        
+        // Place mirrors
+        for (const [r, c, type] of answer) {
+          const cellEl = cells[r * lock.grid[0].length + c];
+          cellEl.classList.add('mirror');
+          cellEl.textContent = type;
+        }
+        
+        // Animate beam
+        let beamElements = [];
+        
+        const interval = setInterval(() => {
+          // Remove old beam elements
+          beamElements.forEach(el => el.remove());
+          beamElements = [];
+          
+          // Simulate beam path (simplified)
+          let r = 0, c = 0;
+          let dr = 0, dc = 1;
+          
+          const visited = new Set();
+          
+          while (r >= 0 && r < lock.grid.length && c >= 0 && c < lock.grid[0].length) {
+            const idx = r * lock.grid[0].length + c;
+            
+            if (lock.grid[r][c] === '#') break;
+            
+            const key = r + ',' + c;
+            if (visited.has(key)) break;
+            visited.add(key);
+            
+            // Create beam segment
+            const beamEl = document.createElement('div');
+            beamEl.className = 'laser-beam';
+            
+            const size = 10 + Math.random() * 5;
+            beamEl.style.width = size + 'px';
+            beamEl.style.height = '3px';
+            beamEl.style.left = c * 35 + 5 + 'px';
+            beamEl.style.top = r * 35 + 15 + 'px';
+            beamEl.style.background = 'linear-gradient(to right, transparent, #ff6666, transparent)';
+            
+            gridEl.appendChild(beamEl);
+            beamElements.push(beamEl);
+            
+            // Check for mirror
+            for (const [mr, mc, type] of answer) {
+              if (mr === r && mc === c) {
+                // Reflect beam
+                if (type === '/') {
+                  if (dr === 0 && dc === 1) { dr = -1; dc = 0; } // right -> up
+                  else if (dr === 0 && dc === -1) { dr = 1; dc = 0; } // left -> down
+                  else if (dr === 1 && dc === 0) { dr = 0; dc = -1; } // down -> left
+                  else if (dr === -1 && dc === 0) { dr = 0; dc = 1; } // up -> right
+                } else if (type === '\\') {
+                  if (dr === 0 && dc === 1) { dr = 1; dc = 0; } // right -> down
+                  else if (dr === 0 && dc === -1) { dr = -1; dc = 0; } // left -> up
+                  else if (dr === 1 && dc === 0) { dr = 0; dc = 1; } // down -> right
+                  else if (dr === -1 && dc === 0) { dr = 0; dc = -1; } // up -> left
+                }
+              }
+            }
+            
+            r += dr;
+            c += dc;
+          }
+          
+          if (visited.size === new Set(lock.grid.flat().map((_, idx) => 
+            (lock.grid[idx / lock.grid[0].length | 0][idx % lock.grid[0].length] === '*' ? idx : null)
+          ).filter(x => x !== null)).size) {
+            clearInterval(interval);
+            playSound(988, 0.3); // High C
+          }
+        }, 800);
+        
+        animationIntervals.push(interval);
+      }
+    }
+    
+    function guardsAnimation(lock) {
+      const gridEl = document.getElementById('guardsGrid');
+      gridEl.innerHTML = '';
+      gridEl.style.gridTemplateColumns = `repeat(${lock.grid[0].length}, 1fr)`;
+      
+      // Parse grid
+      const parsedGrid = lock.grid.map(row => row.split(''));
+      
+      // Create grid
+      for (let r = 0; r < parsedGrid.length; r++) {
+        for (let c = 0; c < parsedGrid[r].length; c++) {
+          const cellEl = document.createElement('div');
+          cellEl.className = 'guards-cell';
+          
+          const cellType = parsedGrid[r][c];
+          cellEl.classList.add(cellType);
+          
+          if (cellType === '.' || cellType === 'S' || cellType === 'E') {
+            cellEl.classList.add('floor');
+          }
+          
+          gridEl.appendChild(cellEl);
+        }
+      }
+      
+      // Find player start
+      let playerR = 0, playerC = 0;
+      for (let r = 0; r < parsedGrid.length; r++) {
+        for (let c = 0; c < parsedGrid[r].length; c++) {
+          if (parsedGrid[r][c] === 'S') {
+            playerR = r;
+            playerC = c;
+            break;
+          }
+        }
+      }
+      
+      // Animate guards and player
+      const answer = crack(lock);
+      if (answer && typeof answer === 'string') {
+        const cells = gridEl.children;
+        let tick = 0;
+        let pathIndex = 0;
+        
+        const interval = setInterval(() => {
+          // Clear previous positions
+          cells[playerR * parsedGrid[0].length + playerC].innerHTML = '';
+          
+          // Move player along path
+          if (pathIndex < answer.length) {
+            const move = answer[pathIndex];
+            const dr = move === 'U' ? -1 : move === 'D' ? 1 : move === 'L' ? 0 : move === 'R' ? 0 : 0;
+            const dc = move === 'U' ? 0 : move === 'D' ? 0 : move === 'L' ? -1 : move === 'R' ? 1 : 0;
+            
+            const newR = playerR + dr;
+            const newC = playerC + dc;
+            
+            if (newR >= 0 && newR < parsedGrid.length && newC >= 0 && newC < parsedGrid[0].length) {
+              playerR = newR;
+              playerC = newC;
+              pathIndex++;
+            } else {
+              pathIndex++;
+            }
+          }
+          
+          // Update player display
+          const playerCell = cells[playerR * parsedGrid[0].length + playerC];
+          const playerEl = document.createElement('div');
+          playerEl.className = 'player';
+          playerCell.appendChild(playerEl);
+          
+          // Check if reached exit
+          if (parsedGrid[playerR][playerC] === 'E') {
+            clearInterval(interval);
+            playSound(988, 0.3);
+          }
+          
+          tick++;
+        }, 500);
+        
+        animationIntervals.push(interval);
+      }
+    }
+    
+    function cratesAnimation(lock) {
+      const gridEl = document.getElementById('cratesGrid');
+      gridEl.innerHTML = '';
+      gridEl.style.gridTemplateColumns = `repeat(${lock.grid[0].length}, 1fr)`;
+      
+      // Parse grid
+      const parsedGrid = lock.grid.map(row => row.split(''));
+      
+      // Find player and crates
+      let playerR = 0, playerC = 0;
+      const crates = [];
+      
+      for (let r = 0; r < parsedGrid.length; r++) {
+        for (let c = 0; c < parsedGrid[r].length; c++) {
+          const cellEl = document.createElement('div');
+          cellEl.className = 'crates-cell';
+          
+          const cellType = parsedGrid[r][c];
+          
+          if (cellType === '@') {
+            playerR = r;
+            playerC = c;
+            cellEl.classList.add('floor');
+          } else if (cellType === '$') {
+            cellEl.classList.add('floor');
+            crates.push({ r, c, element: cellEl });
+          } else if (cellType === '.') {
+            cellEl.classList.add('target');
+          } else if (cellType === '#') {
+            cellEl.classList.add('wall');
+          }
+          
+          gridEl.appendChild(cellEl);
+        }
+      }
+      
+      // Animate player moves
+      const answer = crack(lock);
+      if (answer && typeof answer === 'string') {
+        const cells = gridEl.children;
+        let moveIndex = 0;
+        
+        const interval = setInterval(() => {
+          if (moveIndex >= answer.length) {
+            clearInterval(interval);
+            playSound(988, 0.3);
+            return;
+          }
+          
+          const move = answer[moveIndex];
+          const dr = move === 'U' ? -1 : move === 'D' ? 1 : 0;
+          const dc = move === 'L' ? -1 : move === 'R' ? 1 : 0;
+          
+          const newR = playerR + dr;
+          const newC = playerC + dc;
+          
+          if (newR >= 0 && newR < parsedGrid.length && newC >= 0 && newC < parsedGrid[0].length) {
+            const targetCell = cells[newR * parsedGrid[0].length + newC];
+            
+            // Check if pushing a crate
+            let isPushing = false;
+            let crateIndex = -1;
+            
+            for (let i = 0; i < crates.length; i++) {
+              if (crates[i].r === newR && crates[i].c === newC) {
+                isPushing = true;
+                crateIndex = i;
+                break;
+              }
+            }
+            
+            if (isPushing) {
+              const newCrateR = newR + dr;
+              const newCrateC = newC + dc;
+              
+              if (newCrateR >= 0 && newCrateR < parsedGrid.length && newCrateC >= 0 && newCrateC < parsedGrid[0].length) {
+                const targetR = cells[newCrateR * parsedGrid[0].length + newCrateC];
+                
+                if (targetR.classList.contains('target')) {
+                  targetR.classList.add('crate', 'on-target');
+                } else {
+                  targetR.classList.add('crate');
+                }
+                
+                // Update crate position
+                crates[crateIndex].r = newCrateR;
+                crates[crateIndex].c = newCrateC;
+              }
+            }
+            
+            // Move player
+            playerR = newR;
+            playerC = newC;
+            
+            // Update player display
+            cells[playerR * parsedGrid[0].length + playerC].innerHTML = '<div class="player"></div>';
+          }
+          
+          moveIndex++;
+          playSound(784, 0.08); // G5
+        }, 400);
+        
+        animationIntervals.push(interval);
+      }
+    }
+    
+    function lootAnimation(lock) {
+      const itemsEl = document.getElementById('lootItems');
+      itemsEl.innerHTML = '';
+      
+      const answer = crack(lock);
+      
+      // Create item cards
+      lock.items.forEach((item, idx) => {
+        const itemEl = document.createElement('div');
+        itemEl.className = 'loot-item';
+        
+        if (answer && answer.includes(idx)) {
+          itemEl.classList.add('selected');
+        }
+        
+        itemEl.innerHTML = `
+          <div style="font-size: 20px; font-weight: bold;">${item.gold} 💰</div>
+          <div style="font-size: 10px; margin-top: 5px;">W:${item.w} V:${item.v}</div>
+        `;
+        
+        itemsEl.appendChild(itemEl);
+      });
+    }
+  </script>
+</body>
+</html>

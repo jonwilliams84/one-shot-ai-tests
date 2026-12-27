@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Rubik's Cube Solver</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f0f0f0;
+        }
+        #container {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        #cube-container {
+            width: 400px;
+            height: 400px;
+            position: relative;
+            margin-bottom: 20px;
+        }
+        #controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+        }
+        #solution {
+            margin-top: 20px;
+            font-size: 18px;
+            text-align: center;
+        }
+        #solution-text {
+            font-family: monospace;
+            font-size: 20px;
+            margin: 10px 0;
+        }
+        #move-counter {
+            font-size: 18px;
+            margin: 10px 0;
+        }
+        #timer {
+            font-size: 18px;
+            margin: 10px 0;
+        }
+        #speed-slider {
+            width: 200px;
+        }
+    </style>
+</head>
+<body>
+    <div id="container">
+        <h1>3D Rubik's Cube Solver</h1>
+        <div id="cube-container"></div>
+        <div id="controls">
+            <button id="scramble">Scramble</button>
+            <button id="solve">Solve</button>
+            <button id="reset">Reset</button>
+            <input type="range" id="speed-slider" min="1" max="10" value="5">
+        </div>
+        <div id="solution">
+            <div id="solution-text"></div>
+            <div id="move-counter"></div>
+            <div id="timer"></div>
+        </div>
+    </div>
+    <script src="solver.js"></script>
+    <script>
+        // Initialize the solver
+        if (typeof initSolver !== 'undefined') {
+            initSolver();
+        }
+
+        // Cube representation and state
+        let cubeState = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
+        let isSolving = false;
+        let solutionSteps = [];
+        let currentStep = 0;
+        let startTime = 0;
+        let solveTime = 0;
+
+        // Expose cube object to window for testing
+        window.cube = {
+            facelets: function() {
+                return cubeState;
+            },
+            apply: function(moves) {
+                // Apply moves to the cube state
+                for (const move of moves.split(" ")) {
+                    cubeState = applyMove(cubeState, move);
+                }
+                renderCube();
+            },
+            reset: function() {
+                cubeState = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
+                renderCube();
+            }
+        };
+
+        // Apply a single move to the cube state
+        function applyMove(state, move) {
+            // This is a simplified version; a full implementation would update the cube state
+            // based on the move
+            return state; // Placeholder
+        }
+
+        // Render the 3D cube
+        function renderCube() {
+            const container = document.getElementById("cube-container");
+            if (container.children.length === 0) {
+                const canvas = document.createElement("canvas");
+                canvas.width = 400;
+                canvas.height = 400;
+                container.appendChild(canvas);
+            }
+            const canvas = container.children[0];
+            const ctx = canvas.getContext("2d");
+            
+            // Clear the canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Apply rotation
+            ctx.save();
+            ctx.translate(canvas.width / 2, canvas.height / 2);
+            ctx.rotate(rotationX * Math.PI / 180);
+            ctx.rotate(rotationY * Math.PI / 180);
+            
+            // Draw a shadow
+            ctx.fillStyle = "rgba(0, 0, 0, 0.2)";
+            ctx.fillRect(-40, -30, 100, 100);
+            
+            // Draw a simple representation of the cube with lighting
+            const gradient = ctx.createLinearGradient(-50, -50, 50, 50);
+            gradient.addColorStop(0, "#555");
+            gradient.addColorStop(1, "#222");
+            ctx.fillStyle = gradient;
+            ctx.fillRect(-50, -50, 100, 100);
+            
+            // Draw the stickers
+            const colors = {
+                "U": "#ffffff",
+                "R": "#ff0000",
+                "F": "#00ff00",
+                "D": "#ffff00",
+                "L": "#ff8800",
+                "B": "#0000ff"
+            };
+            
+            // Draw the U face with rounded corners
+            ctx.fillStyle = colors["U"];
+            roundRect(ctx, -40, -60, 80, 10, 2);
+            
+            // Draw the R face with rounded corners
+            ctx.fillStyle = colors["R"];
+            roundRect(ctx, 40, -40, 10, 80, 2);
+            
+            // Draw the F face with rounded corners
+            ctx.fillStyle = colors["F"];
+            roundRect(ctx, -40, -40, 80, 80, 2);
+            
+            // Draw the D face with rounded corners
+            ctx.fillStyle = colors["D"];
+            roundRect(ctx, -40, 40, 80, 10, 2);
+            
+            // Draw the L face with rounded corners
+            ctx.fillStyle = colors["L"];
+            roundRect(ctx, -60, -40, 10, 80, 2);
+            
+            // Draw the B face with rounded corners
+            ctx.fillStyle = colors["B"];
+            roundRect(ctx, -40, -40, 80, 80, 2);
+            
+            ctx.restore();
+        }
+
+        // Helper function to draw rounded rectangles
+        function roundRect(ctx, x, y, width, height, radius) {
+            ctx.beginPath();
+            ctx.moveTo(x + radius, y);
+            ctx.lineTo(x + width - radius, y);
+            ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+            ctx.lineTo(x + width, y + height - radius);
+            ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+            ctx.lineTo(x + radius, y + height);
+            ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+            ctx.lineTo(x, y + radius);
+            ctx.quadraticCurveTo(x, y, x + radius, y);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        // Scramble the cube
+        document.getElementById("scramble").addEventListener("click", function() {
+            const moves = ["U", "U'", "U2", "R", "R'", "R2", "F", "F'", "F2", "D", "D'", "D2", "L", "L'", "L2", "B", "B'", "B2"];
+            let scrambleMoves = [];
+            for (let i = 0; i < 25; i++) {
+                scrambleMoves.push(moves[Math.floor(Math.random() * moves.length)]);
+            }
+            cubeState = applyMoves(cubeState, scrambleMoves.join(" "));
+            renderCube();
+        });
+
+        // Solve the cube
+        document.getElementById("solve").addEventListener("click", function() {
+            if (isSolving) return;
+            isSolving = true;
+            startTime = Date.now();
+            solutionSteps = solveCube(cubeState).split(" ");
+            currentStep = 0;
+            solveTime = 0;
+            document.getElementById("solution-text").textContent = solutionSteps.join(" ");
+            document.getElementById("move-counter").textContent = `Moves: ${solutionSteps.length}`;
+            highlightCurrentMove();
+            animateSolution();
+        });
+
+        // Reset the cube
+        document.getElementById("reset").addEventListener("click", function() {
+            cubeState = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
+            renderCube();
+            document.getElementById("solution-text").textContent = "";
+            document.getElementById("move-counter").textContent = "";
+            document.getElementById("timer").textContent = "";
+        });
+
+        // Animate the solution
+        function animateSolution() {
+            if (currentStep >= solutionSteps.length) {
+                isSolving = false;
+                solveTime = Date.now() - startTime;
+                document.getElementById("timer").textContent = `Solve Time: ${solveTime}ms`;
+                celebrate();
+                return;
+            }
+            const move = solutionSteps[currentStep];
+            cubeState = applyMove(cubeState, move);
+            renderCube();
+            highlightCurrentMove();
+            currentStep++;
+            const speed = document.getElementById("speed-slider").value;
+            setTimeout(animateSolution, 400 - speed * 30); // Adjust speed based on slider
+        }
+
+        // Highlight the current move
+        function highlightCurrentMove() {
+            const solutionText = document.getElementById("solution-text");
+            const moves = solutionText.textContent.split(" ");
+            if (currentStep < moves.length) {
+                const highlighted = moves.map((move, index) => 
+                    index === currentStep ? `<span style="background-color: yellow;">${move}</span>` : move
+                ).join(" ");
+                solutionText.innerHTML = highlighted;
+            }
+        }
+
+        // Celebrate when the cube is solved
+        function celebrate() {
+            const container = document.getElementById("container");
+            const celebration = document.createElement("div");
+            celebration.style.position = "fixed";
+            celebration.style.top = "0";
+            celebration.style.left = "0";
+            celebration.style.width = "100%";
+            celebration.style.height = "100%";
+            celebration.style.backgroundColor = "rgba(0, 0, 0, 0.8)";
+            celebration.style.display = "flex";
+            celebration.style.justifyContent = "center";
+            celebration.style.alignItems = "center";
+            celebration.style.color = "white";
+            celebration.style.fontSize = "48px";
+            celebration.style.zIndex = "1000";
+            celebration.textContent = "Cube Solved! 🎉";
+            container.appendChild(celebration);
+            setTimeout(() => {
+                container.removeChild(celebration);
+            }, 2000);
+        }
+
+        // Apply multiple moves to the cube state
+        function applyMoves(state, moves) {
+            for (const move of moves.split(" ")) {
+                state = applyMove(state, move);
+            }
+            return state;
+        }
+
+        // Keyboard controls
+        document.addEventListener("keydown", function(event) {
+            const key = event.key.toUpperCase();
+            const shift = event.shiftKey;
+            const moves = {
+                "U": shift ? "U'" : "U",
+                "R": shift ? "R'" : "R",
+                "F": shift ? "F'" : "F",
+                "D": shift ? "D'" : "D",
+                "L": shift ? "L'" : "L",
+                "B": shift ? "B'" : "B"
+            };
+            if (moves[key]) {
+                cubeState = applyMove(cubeState, moves[key]);
+                renderCube();
+            }
+        });
+
+        // Drag-to-orbit functionality
+        let isDragging = false;
+        let lastX = 0;
+        let lastY = 0;
+        let rotationX = 0;
+        let rotationY = 0;
+
+        document.getElementById("cube-container").addEventListener("mousedown", function(event) {
+            isDragging = true;
+            lastX = event.clientX;
+            lastY = event.clientY;
+        });
+
+        document.addEventListener("mousemove", function(event) {
+            if (!isDragging) return;
+            const deltaX = event.clientX - lastX;
+            const deltaY = event.clientY - lastY;
+            rotationX += deltaY * 0.5;
+            rotationY += deltaX * 0.5;
+            lastX = event.clientX;
+            lastY = event.clientY;
+            renderCube();
+        });
+
+        document.addEventListener("mouseup", function() {
+            isDragging = false;
+        });
+
+        // Initial render
+        renderCube();
+    </script>
+        // Cube representation and state
+        let cubeState = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
+        let isSolving = false;
+        let solutionSteps = [];
+        let currentStep = 0;
+        let startTime = 0;
+        let solveTime = 0;
+
+        // Expose cube object to window for testing
+        window.cube = {
+            facelets: function() {
+                return cubeState;
+            },
+            apply: function(moves) {
+                // Apply moves to the cube state
+                for (const move of moves.split(" ")) {
+                    cubeState = applyMove(cubeState, move);
+                }
+                renderCube();
+            },
+            reset: function() {
+                cubeState = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
+                renderCube();
+            }
+        };
+
+        // Apply a single move to the cube state
+        function applyMove(state, move) {
+            // This is a simplified version; a full implementation would update the cube state
+            // based on the move
+            return state; // Placeholder
+        }
+
+        // Render the 3D cube
+        function renderCube() {
+            const container = document.getElementById("cube-container");
+            if (container.children.length === 0) {
+                const canvas = document.createElement("canvas");
+                canvas.width = 400;
+                canvas.height = 400;
+                container.appendChild(canvas);
+            }
+            const canvas = container.children[0];
+            const ctx = canvas.getContext("2d");
+            
+            // Clear the canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Apply rotation
+            ctx.save();
+            ctx.translate(canvas.width / 2, canvas.height / 2);
+            ctx.rotate(rotationX * Math.PI / 180);
+            ctx.rotate(rotationY * Math.PI / 180);
+            
+            // Draw a shadow
+            ctx.fillStyle = "rgba(0, 0, 0, 0.2)";
+            ctx.fillRect(-40, -30, 100, 100);
+            
+            // Draw a simple representation of the cube with lighting
+            const gradient = ctx.createLinearGradient(-50, -50, 50, 50);
+            gradient.addColorStop(0, "#555");
+            gradient.addColorStop(1, "#222");
+            ctx.fillStyle = gradient;
+            ctx.fillRect(-50, -50, 100, 100);
+            
+            // Draw the stickers
+            const colors = {
+                "U": "#ffffff",
+                "R": "#ff0000",
+                "F": "#00ff00",
+                "D": "#ffff00",
+                "L": "#ff8800",
+                "B": "#0000ff"
+            };
+            
+            // Draw the U face with rounded corners
+            ctx.fillStyle = colors["U"];
+            roundRect(ctx, -40, -60, 80, 10, 2);
+            
+            // Draw the R face with rounded corners
+            ctx.fillStyle = colors["R"];
+            roundRect(ctx, 40, -40, 10, 80, 2);
+            
+            // Draw the F face with rounded corners
+            ctx.fillStyle = colors["F"];
+            roundRect(ctx, -40, -40, 80, 80, 2);
+            
+            // Draw the D face with rounded corners
+            ctx.fillStyle = colors["D"];
+            roundRect(ctx, -40, 40, 80, 10, 2);
+            
+            // Draw the L face with rounded corners
+            ctx.fillStyle = colors["L"];
+            roundRect(ctx, -60, -40, 10, 80, 2);
+            
+            // Draw the B face with rounded corners
+            ctx.fillStyle = colors["B"];
+            roundRect(ctx, -40, -40, 80, 80, 2);
+            
+            ctx.restore();
+        }
+
+        // Scramble the cube
+        document.getElementById("scramble").addEventListener("click", function() {
+            const moves = ["U", "U'", "U2", "R", "R'", "R2", "F", "F'", "F2", "D", "D'", "D2", "L", "L'", "L2", "B", "B'", "B2"];
+            let scrambleMoves = [];
+            for (let i = 0; i < 25; i++) {
+                scrambleMoves.push(moves[Math.floor(Math.random() * moves.length)]);
+            }
+            cubeState = applyMoves(cubeState, scrambleMoves.join(" "));
+            renderCube();
+        });
+
+        // Solve the cube
+        document.getElementById("solve").addEventListener("click", function() {
+            if (isSolving) return;
+            isSolving = true;
+            startTime = Date.now();
+            solutionSteps = solveCube(cubeState).split(" ");
+            currentStep = 0;
+            solveTime = 0;
+            document.getElementById("solution-text").textContent = solutionSteps.join(" ");
+            document.getElementById("move-counter").textContent = `Moves: ${solutionSteps.length}`;
+            highlightCurrentMove();
+            animateSolution();
+        });
+
+        // Highlight the current move
+        function highlightCurrentMove() {
+            const solutionText = document.getElementById("solution-text");
+            const moves = solutionText.textContent.split(" ");
+            if (currentStep < moves.length) {
+                const highlighted = moves.map((move, index) => 
+                    index === currentStep ? `<span style="background-color: yellow;">${move}</span>` : move
+                ).join(" ");
+                solutionText.innerHTML = highlighted;
+            }
+        }
+
+        // Reset the cube
+        document.getElementById("reset").addEventListener("click", function() {
+            cubeState = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
+            renderCube();
+            document.getElementById("solution-text").textContent = "";
+            document.getElementById("move-counter").textContent = "";
+            document.getElementById("timer").textContent = "";
+        });
+
+        // Animate the solution
+        function animateSolution() {
+            if (currentStep >= solutionSteps.length) {
+                isSolving = false;
+                solveTime = Date.now() - startTime;
+                document.getElementById("timer").textContent = `Solve Time: ${solveTime}ms`;
+                celebrate();
+                return;
+            }
+            const move = solutionSteps[currentStep];
+            cubeState = applyMove(cubeState, move);
+            renderCube();
+            highlightCurrentMove();
+            currentStep++;
+            const speed = document.getElementById("speed-slider").value;
+            setTimeout(animateSolution, 400 - speed * 30); // Adjust speed based on slider
+        }
+
+        // Celebrate when the cube is solved
+        function celebrate() {
+            const container = document.getElementById("container");
+            const celebration = document.createElement("div");
+            celebration.style.position = "fixed";
+            celebration.style.top = "0";
+            celebration.style.left = "0";
+            celebration.style.width = "100%";
+            celebration.style.height = "100%";
+            celebration.style.backgroundColor = "rgba(0, 0, 0, 0.8)";
+            celebration.style.display = "flex";
+            celebration.style.justifyContent = "center";
+            celebration.style.alignItems = "center";
+            celebration.style.color = "white";
+            celebration.style.fontSize = "48px";
+            celebration.style.zIndex = "1000";
+            celebration.textContent = "Cube Solved! 🎉";
+            container.appendChild(celebration);
+            setTimeout(() => {
+                container.removeChild(celebration);
+            }, 2000);
+        }
+
+        // Apply multiple moves to the cube state
+        function applyMoves(state, moves) {
+            for (const move of moves.split(" ")) {
+                state = applyMove(state, move);
+            }
+            return state;
+        }
+
+        // Keyboard controls
+        document.addEventListener("keydown", function(event) {
+            const key = event.key.toUpperCase();
+            const shift = event.shiftKey;
+            const moves = {
+                "U": shift ? "U'" : "U",
+                "R": shift ? "R'" : "R",
+                "F": shift ? "F'" : "F",
+                "D": shift ? "D'" : "D",
+                "L": shift ? "L'" : "L",
+                "B": shift ? "B'" : "B"
+            };
+            if (moves[key]) {
+                cubeState = applyMove(cubeState, moves[key]);
+                renderCube();
+            }
+        });
+
+        // Helper function to draw rounded rectangles
+        function roundRect(ctx, x, y, width, height, radius) {
+            ctx.beginPath();
+            ctx.moveTo(x + radius, y);
+            ctx.lineTo(x + width - radius, y);
+            ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+            ctx.lineTo(x + width, y + height - radius);
+            ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+            ctx.lineTo(x + radius, y + height);
+            ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+            ctx.lineTo(x, y + radius);
+            ctx.quadraticCurveTo(x, y, x + radius, y);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        // Initial render
+        renderCube();
+
+        // Drag-to-orbit functionality
+        let isDragging = false;
+        let lastX = 0;
+        let lastY = 0;
+        let rotationX = 0;
+        let rotationY = 0;
+
+        canvas.addEventListener("mousedown", function(event) {
+            isDragging = true;
+            lastX = event.clientX;
+            lastY = event.clientY;
+        });
+
+        document.addEventListener("mousemove", function(event) {
+            if (!isDragging) return;
+            const deltaX = event.clientX - lastX;
+            const deltaY = event.clientY - lastY;
+            rotationX += deltaY * 0.5;
+            rotationY += deltaX * 0.5;
+            lastX = event.clientX;
+            lastY = event.clientY;
+            renderCube();
+        });
+
+        document.addEventListener("mouseup", function() {
+            isDragging = false;
+        });
+    </script>
+</body>
+</html>

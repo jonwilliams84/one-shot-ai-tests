@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lunar Lander</title>
+    <style>
+        body { margin: 0; overflow: hidden; }
+        canvas { display: block; }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas"></canvas>
+    <script>
+        // Game state
+        const state = {
+            x: 200,
+            y: 80,
+            vx: 60,
+            vy: 0,
+            angle: 0,
+            fuel: 100,
+            status: "flying",
+            score: 0
+        };
+
+        // Canvas setup
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Set canvas size
+        canvas.width = 1200;
+        canvas.height = 700;
+
+        // Ground points
+        const groundPoints = [
+            { x: 0, y: 560 },
+            { x: 150, y: 600 },
+            { x: 300, y: 480 },
+            { x: 450, y: 640 },
+            { x: 600, y: 520 },
+            { x: 750, y: 620 },
+            { x: 850, y: 620 },
+            { x: 950, y: 620 },
+            { x: 1050, y: 540 },
+            { x: 1200, y: 600 }
+        ];
+
+        // Landing pad
+        const landingPad = { startX: 850, endX: 950, y: 620 };
+
+        // Ship dimensions
+        const shipWidth = 24;
+        const shipHeight = 28;
+
+        // Physics constants
+        const gravity = 40;
+        const engineThrust = 100;
+        const fuelBurnRate = 12;
+        const turnRate = 120 * (Math.PI / 180); // Convert to radians per second
+        const timeStep = 1 / 60;
+
+        // Input state
+        const input = {
+            left: false,
+            right: false,
+            up: false
+        };
+
+        // Sound setup
+        let audioContext = null;
+        let engineOscillator = null;
+        let landingSound = null;
+        let crashSound = null;
+
+        // Particles for flame and crash
+        const particles = [];
+
+        // Initialize game
+        function init() {
+            // Set canvas size to fit window
+            resizeCanvas();
+            window.addEventListener('resize', resizeCanvas);
+
+            // Keyboard controls
+            document.addEventListener('keydown', handleKeyDown);
+            document.addEventListener('keyup', handleKeyUp);
+
+            // Initialize audio context on first key press
+            document.addEventListener('keydown', initAudio, { once: true });
+
+            // Start game loop
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Resize canvas to fit window
+        function resizeCanvas() {
+            const scale = Math.min(
+                window.innerWidth / canvas.width,
+                window.innerHeight / canvas.height
+            );
+            canvas.style.width = `${canvas.width * scale}px`;
+            canvas.style.height = `${canvas.height * scale}px`;
+        }
+
+        // Handle key down
+        function handleKeyDown(e) {
+            switch (e.key) {
+                case 'ArrowLeft':
+                    input.left = true;
+                    break;
+                case 'ArrowRight':
+                    input.right = true;
+                    break;
+                case 'ArrowUp':
+                    input.up = true;
+                    break;
+                case 'r':
+                case 'R':
+                    resetGame();
+                    break;
+            }
+        }
+
+        // Handle key up
+        function handleKeyUp(e) {
+            switch (e.key) {
+                case 'ArrowLeft':
+                    input.left = false;
+                    break;
+                case 'ArrowRight':
+                    input.right = false;
+                    break;
+                case 'ArrowUp':
+                    input.up = false;
+                    break;
+            }
+        }
+
+        // Initialize audio context
+        function initAudio() {
+            if (!audioContext) {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                createSounds();
+            }
+        }
+
+        // Create sounds
+        function createSounds() {
+            // Engine sound
+            engineOscillator = audioContext.createOscillator();
+            engineOscillator.type = 'square';
+            engineOscillator.frequency.setValueAtTime(100, audioContext.currentTime);
+            const engineGain = audioContext.createGain();
+            engineGain.gain.setValueAtTime(0, audioContext.currentTime);
+            engineOscillator.connect(engineGain);
+            engineGain.connect(audioContext.destination);
+            engineOscillator.start();
+
+            // Landing sound
+            landingSound = audioContext.createOscillator();
+            landingSound.type = 'sine';
+            landingSound.frequency.setValueAtTime(440, audioContext.currentTime);
+            const landingGain = audioContext.createGain();
+            landingGain.gain.setValueAtTime(0, audioContext.currentTime);
+            landingSound.connect(landingGain);
+            landingGain.connect(audioContext.destination);
+
+            // Crash sound
+            crashSound = audioContext.createOscillator();
+            crashSound.type = 'sawtooth';
+            crashSound.frequency.setValueAtTime(200, audioContext.currentTime);
+            const crashGain = audioContext.createGain();
+            crashGain.gain.setValueAtTime(0, audioContext.currentTime);
+            crashSound.connect(crashGain);
+            crashGain.connect(audioContext.destination);
+        }
+
+        // Play engine sound
+        function playEngineSound(play) {
+            if (!engineOscillator) return;
+            const now = audioContext.currentTime;
+            engineOscillator.frequency.setValueAtTime(100 + Math.random() * 50, now);
+            if (play) {
+                engineOscillator.connect(audioContext.destination);
+            } else {
+                engineOscillator.disconnect();
+            }
+        }
+
+        // Play landing sound
+        function playLandingSound() {
+            if (!landingSound) return;
+            const now = audioContext.currentTime;
+            landingSound.frequency.setValueAtTime(440, now);
+            landingSound.frequency.exponentialRampToValueAtTime(220, now + 0.5);
+            const gain = landingSound.context.createGain();
+            gain.gain.setValueAtTime(0.5, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.5);
+            landingSound.connect(gain);
+            gain.connect(audioContext.destination);
+            landingSound.start();
+            landingSound.stop(now + 0.5);
+        }
+
+        // Play crash sound
+        function playCrashSound() {
+            if (!crashSound) return;
+            const now = audioContext.currentTime;
+            crashSound.frequency.setValueAtTime(200, now);
+            crashSound.frequency.exponentialRampToValueAtTime(50, now + 0.8);
+            const gain = crashSound.context.createGain();
+            gain.gain.setValueAtTime(0.5, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.8);
+            crashSound.connect(gain);
+            gain.connect(audioContext.destination);
+            crashSound.start();
+            crashSound.stop(now + 0.8);
+        }
+
+        // Reset game
+        function resetGame() {
+            state.x = 200;
+            state.y = 80;
+            state.vx = 60;
+            state.vy = 0;
+            state.angle = 0;
+            state.fuel = 100;
+            state.status = "flying";
+            state.score = 0;
+            particles.length = 0;
+        }
+
+        // Game loop
+        function gameLoop() {
+            if (state.status === "flying") {
+                updatePhysics();
+            }
+            render();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Update physics
+        function updatePhysics() {
+            // Turn
+            if (input.left) {
+                state.angle -= turnRate * timeStep;
+            }
+            if (input.right) {
+                state.angle += turnRate * timeStep;
+            }
+
+            // Engine
+            if (input.up && state.fuel > 0) {
+                const thrustX = Math.sin(state.angle) * engineThrust;
+                const thrustY = Math.cos(state.angle) * engineThrust;
+                state.vx += thrustX * timeStep;
+                state.vy -= thrustY * timeStep;
+                state.fuel -= fuelBurnRate * timeStep;
+                if (state.fuel < 0) state.fuel = 0;
+                playEngineSound(true);
+                addFlameParticles();
+            } else {
+                playEngineSound(false);
+            }
+
+            // Gravity
+            state.vy += gravity * timeStep;
+
+            // Update position
+            state.x += state.vx * timeStep;
+            state.y += state.vy * timeStep;
+
+            // Check boundaries
+            if (state.x < 0 || state.x > canvas.width || state.y < 0) {
+                state.status = "crashed";
+                playCrashSound();
+                addCrashParticles();
+            }
+
+            // Check ground collision
+            if (checkGroundCollision()) {
+                if (isLanding()) {
+                    state.status = "landed";
+                    state.score = calculateScore();
+                    playLandingSound();
+                } else {
+                    state.status = "crashed";
+                    playCrashSound();
+                    addCrashParticles();
+                }
+            }
+        }
+
+        // Check ground collision
+        function checkGroundCollision() {
+            // Check if any part of the ship touches the ground
+            const shipHalfWidth = shipWidth / 2;
+            const shipHalfHeight = shipHeight / 2;
+
+            // Check each corner of the ship
+            const corners = [
+                { x: state.x - shipHalfWidth, y: state.y - shipHalfHeight },
+                { x: state.x + shipHalfWidth, y: state.y - shipHalfHeight },
+                { x: state.x - shipHalfWidth, y: state.y + shipHalfHeight },
+                { x: state.x + shipHalfWidth, y: state.y + shipHalfHeight }
+            ];
+
+            for (const corner of corners) {
+                if (isPointOnGround(corner.x, corner.y)) {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // Check if a point is on the ground
+        function isPointOnGround(x, y) {
+            for (let i = 0; i < groundPoints.length - 1; i++) {
+                const p1 = groundPoints[i];
+                const p2 = groundPoints[i + 1];
+                if (x >= p1.x && x <= p2.x) {
+                    const t = (x - p1.x) / (p2.x - p1.x);
+                    const groundY = p1.y + t * (p2.y - p1.y);
+                    if (y >= groundY) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        // Check if it's a landing
+        function isLanding() {
+            const shipHalfWidth = shipWidth / 2;
+            const shipHalfHeight = shipHeight / 2;
+
+            // Check if the whole width of the ship is over the pad
+            const leftX = state.x - shipHalfWidth;
+            const rightX = state.x + shipHalfWidth;
+            if (leftX < landingPad.startX || rightX > landingPad.endX) {
+                return false;
+            }
+
+            // Check downward speed
+            if (Math.abs(state.vy) > 40) {
+                return false;
+            }
+
+            // Check sideways speed
+            if (Math.abs(state.vx) > 20) {
+                return false;
+            }
+
+            // Check angle
+            const angleDeg = state.angle * (180 / Math.PI);
+            const normalizedAngle = ((angleDeg + 360) % 360);
+            const angleFromUpright = Math.min(
+                Math.abs(normalizedAngle),
+                Math.abs(normalizedAngle - 360)
+            );
+            if (angleFromUpright > 10) {
+                return false;
+            }
+
+            return true;
+        }
+
+        // Calculate score
+        function calculateScore() {
+            return 1000 + Math.floor(10 * state.fuel);
+        }
+
+        // Add flame particles
+        function addFlameParticles() {
+            const particleCount = 5;
+            for (let i = 0; i < particleCount; i++) {
+                particles.push({
+                    x: state.x - Math.sin(state.angle) * shipHeight / 2,
+                    y: state.y + Math.cos(state.angle) * shipHeight / 2,
+                    vx: -Math.sin(state.angle) * (Math.random() * 20 + 10),
+                    vy: Math.cos(state.angle) * (Math.random() * 20 + 10),
+                    life: 1,
+                    maxLife: 1
+                });
+            }
+        }
+
+        // Add crash particles
+        function addCrashParticles() {
+            const particleCount = 30;
+            for (let i = 0; i < particleCount; i++) {
+                particles.push({
+                    x: state.x,
+                    y: state.y,
+                    vx: (Math.random() - 0.5) * 100,
+                    vy: (Math.random() - 0.5) * 100,
+                    life: 1,
+                    maxLife: 1
+                });
+            }
+        }
+
+        // Update particles
+        function updateParticles() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const particle = particles[i];
+                particle.x += particle.vx * timeStep;
+                particle.y += particle.vy * timeStep;
+                particle.life -= timeStep;
+                if (particle.life <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+
+        // Render
+        function render() {
+            // Clear canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // Draw ground
+            ctx.strokeStyle = '#8B4513';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(groundPoints[0].x, groundPoints[0].y);
+            for (let i = 1; i < groundPoints.length; i++) {
+                ctx.lineTo(groundPoints[i].x, groundPoints[i].y);
+            }
+            ctx.stroke();
+
+            // Draw landing pad
+            ctx.fillStyle = '#4CAF50';
+            ctx.fillRect(landingPad.startX, landingPad.y - 2, landingPad.endX - landingPad.startX, 4);
+
+            // Draw ship
+            if (state.status === "flying" || state.status === "landed") {
+                ctx.save();
+                ctx.translate(state.x, state.y);
+                ctx.rotate(state.angle);
+                ctx.fillStyle = '#FF5722';
+                ctx.fillRect(-shipWidth / 2, -shipHeight / 2, shipWidth, shipHeight);
+                ctx.restore();
+            }
+
+            // Draw flame
+            if (input.up && state.fuel > 0 && state.status === "flying") {
+                ctx.save();
+                ctx.translate(state.x, state.y);
+                ctx.rotate(state.angle);
+                ctx.fillStyle = '#FFEB3B';
+                ctx.beginPath();
+                ctx.moveTo(-shipWidth / 2, shipHeight / 2);
+                ctx.lineTo(0, shipHeight / 2 + 10);
+                ctx.lineTo(shipWidth / 2, shipHeight / 2);
+                ctx.closePath();
+                ctx.fill();
+                ctx.restore();
+            }
+
+            // Draw particles
+            ctx.fillStyle = '#FFEB3B';
+            for (const particle of particles) {
+                const alpha = particle.life / particle.maxLife;
+                ctx.globalAlpha = alpha;
+                ctx.fillRect(particle.x, particle.y, 2, 2);
+            }
+            ctx.globalAlpha = 1;
+
+            // Draw status text
+            if (state.status === "landed") {
+                ctx.fillStyle = '#4CAF50';
+                ctx.font = '48px Arial';
+                ctx.fillText(`LANDED: ${state.score}`, canvas.width / 2 - 100, canvas.height / 2);
+            } else if (state.status === "crashed") {
+                ctx.fillStyle = '#FF5722';
+                ctx.font = '48px Arial';
+                ctx.fillText('CRASHED', canvas.width / 2 - 80, canvas.height / 2);
+            }
+
+            // Draw HUD
+            ctx.fillStyle = '#FFFFFF';
+            ctx.font = '16px Arial';
+            ctx.fillText(`Fuel: ${Math.floor(state.fuel)}`, 10, 20);
+
+            // Draw downward speed
+            const downwardSpeed = Math.abs(state.vy);
+            ctx.fillStyle = downwardSpeed <= 40 ? '#4CAF50' : '#FF5722';
+            ctx.fillText(`Downward Speed: ${downwardSpeed.toFixed(1)}`, 10, 40);
+
+            // Draw sideways speed
+            const sidewaysSpeed = Math.abs(state.vx);
+            ctx.fillStyle = sidewaysSpeed <= 20 ? '#4CAF50' : '#FF5722';
+            ctx.fillText(`Sideways Speed: ${sidewaysSpeed.toFixed(1)}`, 10, 60);
+
+            // Draw angle
+            const angleDeg = state.angle * (180 / Math.PI);
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillText(`Angle: ${angleDeg.toFixed(1)}°`, 10, 80);
+
+            // Update particles
+            updateParticles();
+        }
+
+        // Expose lander object
+        window.lander = {
+            state: function() {
+                return {
+                    x: state.x,
+                    y: state.y,
+                    vx: state.vx,
+                    vy: state.vy,
+                    angle: state.angle,
+                    fuel: state.fuel,
+                    status: state.status,
+                    score: state.score
+                };
+            },
+            reset: function() {
+                resetGame();
+            },
+            step: function(n, inputState) {
+                // Stop the normal clock
+                // Run n physics steps at once
+                for (let i = 0; i < n; i++) {
+                    // Set input state
+                    input.left = inputState.left || false;
+                    input.right = inputState.right || false;
+                    input.up = inputState.up || false;
+
+                    // Update physics
+                    if (state.status === "flying") {
+                        // Turn
+                        if (input.left) {
+                            state.angle -= turnRate * timeStep;
+                        }
+                        if (input.right) {
+                            state.angle += turnRate * timeStep;
+                        }
+
+                        // Engine
+                        if (input.up && state.fuel > 0) {
+                            const thrustX = Math.sin(state.angle) * engineThrust;
+                            const thrustY = Math.cos(state.angle) * engineThrust;
+                            state.vx += thrustX * timeStep;
+                            state.vy -= thrustY * timeStep;
+                            state.fuel -= fuelBurnRate * timeStep;
+                            if (state.fuel < 0) state.fuel = 0;
+                        }
+
+                        // Gravity
+                        state.vy += gravity * timeStep;
+
+                        // Update position
+                        state.x += state.vx * timeStep;
+                        state.y += state.vy * timeStep;
+
+                        // Check boundaries
+                        if (state.x < 0 || state.x > canvas.width || state.y < 0) {
+                            state.status = "crashed";
+                        }
+
+                        // Check ground collision
+                        if (checkGroundCollision()) {
+                            if (isLanding()) {
+                                state.status = "landed";
+                                state.score = calculateScore();
+                            } else {
+                                state.status = "crashed";
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        // Start the game
+        init();
+    </script>
+</body>
+</html>

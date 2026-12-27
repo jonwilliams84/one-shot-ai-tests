@@ -1,0 +1,513 @@
+<!DOCTYPE html>
+<!--
+  Wire Routing Puzzle
+  Implements the spec given by the user. All code lives in a single file.
+  No external libraries, no network requests.
+-->
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Wire Routing Puzzle</title>
+    <style>
+        /* General layout */
+        html, body {
+            height: 100%;
+            margin: 0;
+            background: #111; /* dark background */
+            color: #eee;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+        }
+
+        h1 {
+            margin: 0.5em 0;
+            font-size: 1.5rem;
+        }
+
+        #controls {
+            margin: 0.5rem;
+            display: flex;
+            gap: 0.5rem;
+            align-items: center;
+        }
+
+        button, select {
+            padding: 0.4rem 0.8rem;
+            font-size: 0.9rem;
+            background: #222;
+            color: #eee;
+            border: 1px solid #555;
+            border-radius: 4px;
+            cursor: pointer;
+        }
+        button:active {
+            background: #333;
+        }
+
+        #status {
+            margin-top: 0.5rem;
+            min-height: 1.2rem;
+        }
+
+        /* Board */
+        #boardWrapper {
+            flex: 1;
+            width: 100%;
+            max-width: 90vmin;
+            max-height: 90vmin;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        #board {
+            display: grid;
+            /* grid size set via --size variable */
+            grid-template-columns: repeat(var(--size), 1fr);
+            grid-template-rows: repeat(var(--size), 1fr);
+            gap: 2px; /* faint grid lines */
+            width: 100%;
+            height: 100%;
+        }
+        .cell {
+            background: #222; /* faint grid background */
+            position: relative;
+            user-select: none;
+        }
+        .cell:hover {
+            background: #2a2a2a;
+        }
+        .pin {
+            width: 80%;
+            height: 80%;
+            border-radius: 50%;
+            margin: auto;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: bold;
+            color: #fff;
+            box-shadow: 0 0 8px currentColor;
+            pointer-events: auto;
+            position: relative;
+            z-index: 2;
+        }
+        .wire {
+            background: currentColor;
+            opacity: 0.85;
+        }
+        .pulse {
+            animation: pulse 0.5s ease-in-out;
+        }
+        @keyframes pulse {
+            0% { filter: brightness(1.8); }
+            100% { filter: brightness(1); }
+        }
+    </style>
+</head>
+<body>
+    <h1>Wire Routing Puzzle</h1>
+    <div id="controls">
+        <label for="sizeSelect">Size:</label>
+        <select id="sizeSelect">
+            <!-- Options 5‑14 -->
+            <option value="5">5</option>
+            <option value="6" selected>6</option>
+            <option value="7">7</option>
+            <option value="8">8</option>
+            <option value="9">9</option>
+            <option value="10">10</option>
+            <option value="11">11</option>
+            <option value="12">12</option>
+            <option value="13">13</option>
+            <option value="14">14</option>
+        </select>
+        <button id="newBoardBtn">NEW BOARD</button>
+        <button id="clearBtn">CLEAR</button>
+        <button id="routeAllBtn">ROUTE ALL</button>
+    </div>
+    <div id="status"></div>
+    <div id="boardWrapper"><div id="board"></div></div>
+
+    <script>
+/* ------------------------------------------------------------------
+   Utility – colour palette for up to 14 distinct pairs.
+------------------------------------------------------------------ */
+const PALETTE = [
+    "#ff5555", // red
+    "#55ff55", // green
+    "#5555ff", // blue
+    "#ffaa00", // orange
+    "#aa00ff", // purple
+    "#00aaff", // cyan
+    "#ff55ff", // magenta
+    "#ffff55", // yellow
+    "#00ffaa", // spring green
+    "#ffaa55", // coral
+    "#55ffaa", // aqua
+    "#ff5555", // duplicate – will not be used beyond 14
+    "#55ffff", // teal
+    "#ff00aa"  // pink
+];
+
+function colourForId(id) {
+    const idx = id.charCodeAt(0) - "A".charCodeAt(0);
+    return PALETTE[idx % PALETTE.length];
+}
+
+/* ------------------------------------------------------------------
+   Global state (board, occupancy grid, placed wires).
+------------------------------------------------------------------ */
+let board = null;           // {size, pairs}
+let occ = [];               // 2‑D array of null or pair id (including pins)
+let wires = {};             // id → array of [r,c] (including pins)
+let dragState = null;       // for manual routing
+
+/* ------------------------------------------------------------------
+   DOM helpers.
+------------------------------------------------------------------ */
+const boardEl = document.getElementById("board");
+const statusEl = document.getElementById("status");
+
+function getCell(r, c) {
+    return boardEl.querySelector(`.cell[data-row="${r}"][data-col="${c}"]`);
+}
+
+function drawWireCell(r, c, id) {
+    const cell = getCell(r, c);
+    if (!cell) return;
+    cell.style.background = colourForId(id);
+    cell.classList.add("wire");
+    occ[r][c] = id;
+}
+
+function clearWireCell(r, c) {
+    const cell = getCell(r, c);
+    if (!cell) return;
+    cell.style.background = "";
+    cell.classList.remove("wire");
+    occ[r][c] = null;
+}
+
+function clearAllWires() {
+    for (const id in wires) {
+        const path = wires[id];
+        for (let i = 1; i < path.length - 1; i++) {
+            const [r, c] = path[i];
+            clearWireCell(r, c);
+        }
+    }
+    wires = {};
+}
+
+function pulseAllWires() {
+    for (const id in wires) {
+        const path = wires[id];
+        for (const [r, c] of path) {
+            const cell = getCell(r, c);
+            if (cell) cell.classList.add("pulse");
+        }
+    }
+    setTimeout(() => {
+        document.querySelectorAll('.pulse').forEach(el => el.classList.remove('pulse'));
+    }, 600);
+}
+
+/* ------------------------------------------------------------------
+   Board rendering.
+------------------------------------------------------------------ */
+function renderBoard() {
+    if (!board) return;
+    const size = board.size;
+    boardEl.style.setProperty("--size", size);
+    boardEl.innerHTML = "";
+    occ = Array.from({ length: size }, () => Array(size).fill(null));
+    // create cells
+    for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+            const cell = document.createElement('div');
+            cell.className = 'cell';
+            cell.dataset.row = r;
+            cell.dataset.col = c;
+            boardEl.appendChild(cell);
+        }
+    }
+    // place pins
+    board.pairs.forEach(pair => {
+        const { id, from, to } = pair;
+        const colour = colourForId(id);
+        occ[from[0]][from[1]] = id;
+        occ[to[0]][to[1]] = id;
+        const fromCell = getCell(from[0], from[1]);
+        const toCell = getCell(to[0], to[1]);
+        const pinFrom = document.createElement('div');
+        pinFrom.className = 'pin';
+        pinFrom.dataset.id = id;
+        pinFrom.style.color = colour;
+        pinFrom.textContent = id;
+        const pinTo = pinFrom.cloneNode(true);
+        fromCell.appendChild(pinFrom);
+        toCell.appendChild(pinTo);
+    });
+    clearAllWires();
+    statusEl.textContent = '';
+}
+
+/* ------------------------------------------------------------------
+   Manual routing – pointer events.
+------------------------------------------------------------------ */
+function startDrag(pinEl, startPos, ev) {
+    const id = pinEl.dataset.id;
+    dragState = { id, path: [startPos] };
+    // Capture the pointer so we continue receiving move/up events even if the cursor leaves the pin.
+    if (ev && typeof ev.pointerId === 'number') {
+        pinEl.setPointerCapture(ev.pointerId);
+    }
+}
+
+function endDrag() {
+    if (!dragState) return;
+    const { id, path } = dragState;
+    const pair = board.pairs.find(p => p.id === id);
+    const endPos = path[path.length - 1];
+    const isPartner = (endPos[0] === pair.to[0] && endPos[1] === pair.to[1]) ||
+        (endPos[0] === pair.from[0] && endPos[1] === pair.from[1]);
+    if (isPartner && path.length >= 2) {
+        // Accept connection even if the pins are adjacent (path length 2).
+        wires[id] = path.slice();
+        // Intermediate cells (if any) are already painted during dragging.
+    } else {
+        // Rollback temporary cells (skip the start pin).
+        for (let i = 1; i < path.length - 1; i++) {
+            const [r, c] = path[i];
+            clearWireCell(r, c);
+        }
+    }
+    dragState = null;
+}
+
+boardEl.addEventListener('pointerdown', e => {
+    const pin = e.target.closest('.pin');
+    if (!pin) return;
+    const cell = pin.parentElement;
+    const r = Number(cell.dataset.row);
+    const c = Number(cell.dataset.col);
+    startDrag(pin, [r, c], e);
+    e.preventDefault();
+});
+
+boardEl.addEventListener('pointermove', e => {
+    if (!dragState) return;
+    const cell = e.target.closest('.cell');
+    if (!cell) return;
+    const r = Number(cell.dataset.row);
+    const c = Number(cell.dataset.col);
+    const last = dragState.path[dragState.path.length - 1];
+    const manDist = Math.abs(r - last[0]) + Math.abs(c - last[1]);
+    const pair = board.pairs.find(p => p.id === dragState.id);
+    if (manDist === 1) {
+        const isPartner = (r === pair.to[0] && c === pair.to[1]) || (r === pair.from[0] && c === pair.from[1]);
+        if (occ[r][c] && !isPartner) return;
+        dragState.path.push([r, c]);
+        if (!isPartner) drawWireCell(r, c, dragState.id);
+    } else if (manDist === 0) {
+        // same cell – ignore
+    } else {
+        // backtrack check: if the cell is the one before last, pop
+        if (dragState.path.length >= 2) {
+            const secondLast = dragState.path[dragState.path.length - 2];
+            if (r === secondLast[0] && c === secondLast[1]) {
+                const removed = dragState.path.pop();
+                const [rr, cc] = removed;
+                const isPin = (rr === pair.from[0] && cc === pair.from[1]) || (rr === pair.to[0] && cc === pair.to[1]);
+                if (!isPin) clearWireCell(rr, cc);
+            }
+        }
+    }
+});
+
+boardEl.addEventListener('pointerup', e => {
+    endDrag();
+});
+boardEl.addEventListener('pointercancel', e => {
+    endDrag();
+});
+
+/* ------------------------------------------------------------------
+   Solver – backtracking with a time limit (20 s). Two modes:
+   * animated – updates UI step‑by‑step (used by “ROUTE ALL”).
+   * fast – runs to completion without artificial delays (used by router.solve()).
+------------------------------------------------------------------ */
+function manhattan(a, b) {
+    return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]);
+}
+
+/**
+ * Generator that yields simple paths from start to goal respecting current occupancy.
+ * It stops after a configurable number of paths to keep the search bounded.
+ */
+function* findPaths(start, goal, maxSteps = 2000) {
+    const N = occ.length;
+    const visited = new Set();
+    visited.add(start[0] + ',' + start[1]);
+    function* dfs(pos, path) {
+        if (pos[0] === goal[0] && pos[1] === goal[1]) {
+            yield path;
+            return;
+        }
+        const dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+        dirs.sort((a,b) => {
+            const d1 = Math.abs(pos[0]+a[0]-goal[0]) + Math.abs(pos[1]+a[1]-goal[1]);
+            const d2 = Math.abs(pos[0]+b[0]-goal[0]) + Math.abs(pos[1]+b[1]-goal[1]);
+            return d1 - d2;
+        });
+        for (const d of dirs) {
+            const nr = pos[0] + d[0];
+            const nc = pos[1] + d[1];
+            if (nr < 0 || nr >= N || nc < 0 || nc >= N) continue;
+            const key = nr + ',' + nc;
+            if (visited.has(key)) continue;
+            const occupied = occ[nr][nc];
+            if (occupied && !(nr === goal[0] && nc === goal[1])) continue;
+            visited.add(key);
+            yield* dfs([nr, nc], path.concat([[nr, nc]]));
+            visited.delete(key);
+        }
+    }
+    let steps = 0;
+    for (const p of dfs(start, [start])) {
+        if (++steps > maxSteps) break;
+        yield p;
+    }
+}
+
+/**
+ * Core backtracking solver.
+ * @param {Object} opts
+ * @param {boolean} opts.animate – true for animated UI updates.
+ * @returns {Promise<{solved:boolean, ms:number, paths:Object, totalWire:number}>}
+ */
+async function solveInternal({ animate = false } = {}) {
+    const startTime = performance.now();
+    const pairs = board.pairs.slice().sort((a, b) => manhattan(a.from, a.to) - manhattan(b.from, b.to));
+    const limitMs = 20000;
+    const maxAttemptsPerPair = 200;
+    const localWires = {};
+
+    async function placePath(id, path) {
+        for (let i = 1; i < path.length - 1; i++) {
+            const [r, c] = path[i];
+            drawWireCell(r, c, id);
+            if (animate) await new Promise(r => setTimeout(r, 0));
+        }
+        localWires[id] = path;
+    }
+    async function removePath(id, path) {
+        for (let i = 1; i < path.length - 1; i++) {
+            const [r, c] = path[i];
+            clearWireCell(r, c);
+            if (animate) await new Promise(r => setTimeout(r, 0));
+        }
+        delete localWires[id];
+    }
+    async function backtrack(idx) {
+        if (performance.now() - startTime > limitMs) return false;
+        if (idx >= pairs.length) return true;
+        const pair = pairs[idx];
+        const { id, from, to } = pair;
+        let attempts = 0;
+        for (const path of findPaths(from, to, maxAttemptsPerPair)) {
+            attempts++;
+            await placePath(id, path);
+            const ok = await backtrack(idx + 1);
+            if (ok) return true;
+            await removePath(id, path);
+        }
+        return false;
+    }
+    const solved = await backtrack(0);
+    const elapsed = performance.now() - startTime;
+    if (solved) {
+        wires = { ...localWires };
+    }
+    let total = 0;
+    if (solved) {
+        for (const id in wires) total += wires[id].length;
+    }
+    return { solved, ms: Math.round(elapsed), paths: solved ? JSON.parse(JSON.stringify(wires)) : {}, totalWire: total };
+}
+
+/* ------------------------------------------------------------------
+   Public router API.
+------------------------------------------------------------------ */
+window.router = {
+    load(boardObj) {
+        board = boardObj;
+        renderBoard();
+    },
+    async solve() {
+        return solveInternal({ animate: false });
+    },
+    random(size) {
+        const n = Math.min(size, 14);
+        const rows = [];
+        for (let i = 0; i < n; i++) rows.push(i);
+        // shuffle rows for randomness
+        for (let i = rows.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [rows[i], rows[j]] = [rows[j], rows[i]];
+        }
+        const pairs = [];
+        for (let i = 0; i < n; i++) {
+            const id = String.fromCharCode(65 + i);
+            const row = rows[i];
+            const from = [row, 0];
+            const to = [row, size - 1];
+            pairs.push({ id, from, to });
+        }
+        return { size, pairs };
+    }
+};
+
+/* ------------------------------------------------------------------
+   UI button handlers.
+------------------------------------------------------------------ */
+document.getElementById('newBoardBtn').addEventListener('click', () => {
+    const size = Number(document.getElementById('sizeSelect').value);
+    const boardObj = window.router.random(size);
+    window.router.load(boardObj);
+});
+
+document.getElementById('clearBtn').addEventListener('click', () => {
+    clearAllWires();
+    statusEl.textContent = '';
+});
+
+document.getElementById('routeAllBtn').addEventListener('click', async () => {
+    const btn = document.getElementById('routeAllBtn');
+    btn.disabled = true;
+    statusEl.textContent = 'Solving…';
+    const result = await solveInternal({ animate: true });
+    if (result.solved) {
+        statusEl.textContent = `ROUTED – ${result.ms} ms, total wire ${result.totalWire}`;
+        pulseAllWires();
+    } else {
+        statusEl.textContent = 'NO ROUTE FOUND';
+    }
+    btn.disabled = false;
+});
+
+/* ------------------------------------------------------------------
+   Initialise with a default board on page load.
+------------------------------------------------------------------ */
+window.addEventListener('load', () => {
+    const size = Number(document.getElementById('sizeSelect').value);
+    const boardObj = window.router.random(size);
+    window.router.load(boardObj);
+});
+    </script>
+</body>
+</html>

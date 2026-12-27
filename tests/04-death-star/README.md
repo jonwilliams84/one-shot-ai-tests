@@ -12,6 +12,14 @@ A film of the Death Star attack, drawn live in the browser.
 | NemoChonk 95B, community server | [page](nemochonk-community/index.html) | by eye | 9 min |  |
 | Qwen4 35B on Seppia, RTX 3090 | [page](qwen-3090/index.html) | by eye | 6 min |  |
 | Qwen4 35B on Seppia, RTX PRO 6000 | [page](qwen-pro-6000/index.html) | by eye | 4 min |  |
+| Gemma 4 31B | [page](gemma-4/index.html) | by eye | 8 min | Does not start. |
+| gpt-oss-120b | [page](gpt-oss/index.html) | by eye | 1 min | Does not start. Second go; the first came back empty. |
+| Devstral 2 123B | [page](devstral-2/index.html) | by eye | 18 min | All four captions, over a black picture. |
+| Qwen3.5 122B | [page](qwen3.5/index.html) | by eye | 4 min | Freezes with the laser on. |
+| Qwen3.8 27B | [page](qwen3.8/index.html) | by eye | 60 min | Reaches the end, with an error message on screen. |
+| Nemotron 3.5 Super 124B | [page](nemotron-super/index.html) | by eye | 8 min | Does not start. |
+| Mistral Small 4 119B | [page](mistral-small-4/index.html) | by eye | 6 min | Stuck in act one. |
+| Mistral Medium 3.5 128B | [page](mistral-medium-3.5/index.html) | by eye | 45 min | Does not start. |
 
 There is no checker for this one. People judged it by eye.
 

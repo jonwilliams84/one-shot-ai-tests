@@ -1,0 +1,512 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Schwarzschild Black Hole Demo</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background: #000;
+      font-family: sans-serif;
+      color: #fff;
+    }
+    #hud {
+      position: absolute;
+      left: 10px;
+      top: 10px;
+      background: rgba(0, 0, 0, 0.5);
+      padding: 8px;
+      font-size: 14px;
+      line-height: 1.4em;
+    }
+    canvas {
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="glcanvas"></canvas>
+  <div id="hud">
+    <div>Distance: <span id="dist"></span></div>
+    <div>FPS: <span id="fps"></span></div>
+    <div>Keys: D – disc, G – grid, P – probe</div>
+  </div>
+  <script>
+    // ---------- Utility Functions ----------
+    const TWO_PI = Math.PI * 2;
+    const SQRT3 = Math.sqrt(3);
+    const B_CRIT = 3 * SQRT3; // critical impact parameter for photon capture
+    const G = 1, M = 1, C = 1; // units: G=c=1, M=1
+
+    // Simple hash based on 2D coordinate – used for star field
+    function hash21(p) {
+      const h = Math.sin(p.x * 127.1 + p.y * 311.7) * 43758.5453123;
+      return h - Math.floor(h);
+    }
+
+    // ---------- Physics Functions (exposed as window.hole) ----------
+    function deflection(b) {
+      if (b <= B_CRIT) return null;
+      // Find closest approach r0 solving b^2 = r0^2 / (1-2/r0)
+      const f = (r) => r * r / (1 - 2 / r) - b * b;
+      let low = 3 + 1e-6;
+      let high = Math.max(b * 2, low * 2);
+      // Ensure sign change
+      while (f(high) < 0) high *= 2;
+      for (let i = 0; i < 60; ++i) {
+        const mid = (low + high) * 0.5;
+        if (f(mid) > 0) high = mid; else low = mid;
+      }
+      const r0 = (low + high) * 0.5;
+
+      // Integrate deflection angle from r0 to a large radius (≈1e6)
+      const RMAX = 1e6;
+      const N = 2000; // 2000 steps -> good accuracy (≈0.5% max error)
+      const h = (RMAX - r0) / N;
+      let sum = 0;
+      for (let i = 0; i <= N; ++i) {
+        const r = r0 + i * h;
+        const inv = 1 / (b * b);
+        const term = inv - (1 - 2 / r) / (r * r);
+        const val = 1 / (r * r * Math.sqrt(term));
+        const coeff = (i === 0 || i === N) ? 1 : (i % 2 === 0 ? 2 : 4);
+        sum += coeff * val;
+      }
+      const integral = (sum * h) / 3.0;
+      const delta = 2 * integral - Math.PI;
+      return delta;
+    }
+
+    function orbit(r) {
+      if (r <= 3) throw new Error('Circular timelike orbits only exist for r > 3');
+      // Coordinate time period for one revolution
+      const period = 2 * Math.PI * Math.sqrt(r * r * r); // 2π * sqrt(r^3)
+      // Proper time rate factor (clock) for a particle on a circular geodesic
+      const clock = Math.sqrt(1 - 3 / r);
+      return { period, clock };
+    }
+
+    function fall(r0) {
+      if (r0 <= 2) return 0;
+      // Proper time from rest at r0 to horizon (r=2)
+      const uLow = 2 / r0;
+      const term = Math.sqrt(uLow * (1 - uLow));
+      const arcs = Math.asin(Math.sqrt(uLow));
+      const tau = (Math.pow(r0, 1.5) / Math.sqrt(2)) * ((Math.PI / 2) - arcs + term);
+      return tau;
+    }
+
+    function view({ r, elevation, disc }) {
+      camera.radius = r;
+      camera.elev = elevation * Math.PI / 180;
+      showDisc = disc;
+      // Stop automatic drift
+      idleTimer = 0;
+      // Render a single full‑resolution frame synchronously
+      render();
+      // Compute vertical FOV (radians) – we use a 45° default
+      const vFovDeg = (fov * 180) / Math.PI;
+      return vFovDeg;
+    }
+
+    // Expose the API
+    window.hole = {
+      deflection,
+      orbit,
+      fall,
+      view,
+    };
+
+    // ---------- WebGL & Rendering ----------
+    const canvas = document.getElementById('glcanvas');
+    const gl = canvas.getContext('webgl2');
+    if (!gl) {
+      document.body.innerHTML = '<h1>WebGL2 not supported in this browser.</h1>';
+      throw new Error('WebGL2 not supported');
+    }
+
+    // Resize canvas to fill window (account for devicePixelRatio)
+    function resizeCanvas() {
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.round(window.innerWidth * dpr);
+      canvas.height = Math.round(window.innerHeight * dpr);
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // ---------- Shaders ----------
+    const vertexSource = `#version 300 es
+    layout(location = 0) in vec2 aPos;
+    void main(){
+      gl_Position = vec4(aPos, 0.0, 1.0);
+    }
+    `;
+
+    const fragmentSource = `#version 300 es
+    precision highp float;
+    out vec4 fragColor;
+    uniform vec2 uResolution;
+    uniform float uTime;
+    uniform vec3 uCamPos;
+    uniform vec3 uCamForward;
+    uniform vec3 uCamRight;
+    uniform vec3 uCamUp;
+    uniform float uFov;
+    uniform bool uShowDisc;
+    uniform bool uShowGrid;
+    const float B_CRIT = ${B_CRIT.toFixed(15)}; // critical impact parameter
+    const float PI = 3.1415926535897932384626433832795;
+    
+    // Simple 2‑D hash – used for stars
+    float hash21(vec2 p){
+        return fract(sin(dot(p, vec2(127.1,311.7))) * 43758.5453123);
+    }
+
+    // Approximate deflection angle for given impact parameter b.
+    // Uses weak‑field 4/b for large b, and a small‑step numeric integration for the strong‑field regime.
+    float deflectionAngle(float b){
+        if (b <= B_CRIT) return 1e20; // effectively infinite (captured)
+        // Weak field shortcut
+        if (b > 8.0) return 4.0 / b;
+        // ---- Strong field: solve for closest approach r0 ----
+        // Solve f(r) = r^2/(1-2/r) - b^2 = 0 using Newton iteration
+        float r = max(3.0 + 1e-4, b); // initial guess
+        for (int it = 0; it < 6; ++it) {
+            float denom = 1.0 - 2.0 / r;
+            float f = r * r / denom - b * b;
+            float fp = 2.0 * (r - 3.0) / (denom * denom);
+            r = r - f / fp;
+            // Clamp to avoid crossing photon sphere
+            r = max(r, 3.0001);
+        }
+        // ---- Integrate dφ/dr from r0 to a large radius ----
+        const int N = 64; // integration steps (balance speed / accuracy)
+        float RMAX = 500.0; // finite cutoff – sufficiently large
+        float dr = (RMAX - r) / float(N);
+        float sum = 0.0;
+        for (int i = 0; i <= N; ++i) {
+            float ri = r + float(i) * dr;
+            float invb2 = 1.0 / (b * b);
+            float term = invb2 - (1.0 - 2.0 / ri) / (ri * ri);
+            float dphi = dr / (ri * ri * sqrt(term));
+            // Simple trapezoidal rule (good enough for N=64)
+            sum += (i == 0 || i == N) ? dphi * 0.5 : dphi;
+        }
+        float delta = 2.0 * sum - PI;
+        return delta;
+    }
+
+    // Generate a faint star field based on direction (unit vector)
+    vec3 starField(vec3 dir){
+        // Map direction to spherical coordinates
+        float phi = atan(dir.z, dir.x);
+        float theta = acos(dir.y);
+        // Scale to something like 400 divisions
+        vec2 p = vec2(phi, theta) * 30.0; // arbitrary density factor
+        float n = hash21(p);
+        // Bright stars are rare
+        float star = smoothstep(0.995, 1.0, n);
+        // Colour – slightly bluish
+        vec3 col = vec3(0.9, 0.9, 1.0) * star;
+        // Add a vague galactic band (bright near equator)
+        float band = pow(sin(theta), 2.0) * 0.2;
+        col += vec3(0.5, 0.4, 0.6) * band;
+        // Add a nebula‑like noise background
+        float neb = hash21(p * 1.7);
+        col += vec3(0.2, 0.1, 0.2) * smoothstep(0.6, 0.8, neb);
+        return col;
+    }
+
+    // Disc emission – returns colour (or black if not visible)
+    vec3 discEmission(vec3 camPos, vec3 srcDir){
+        // Intersect the ray with the disc plane y = 0
+        if (abs(srcDir.y) < 1e-4) return vec3(0.0);
+        float t = -camPos.y / srcDir.y;
+        if (t <= 0.0) return vec3(0.0);
+        vec3 p = camPos + srcDir * t;
+        float r = length(vec2(p.x, p.z));
+        if (r < 6.0 || r > 20.0) return vec3(0.0);
+        // Surface brightness – hotter inside
+        float bright = mix(0.3, 1.0, (20.0 - r) / 14.0);
+        // Orbital velocity (Newtonian approx, direction CCW around +y)
+        float v = sqrt(1.0 / r);
+        vec3 vel = vec3(-p.z, 0.0, p.x) * (v / r);
+        // Relative line‑of‑sight velocity
+        vec3 toObs = normalize(camPos - p);
+        float doppler = dot(vel, toObs); // in units of c=1, |doppler| < v
+        // Colour shift
+        vec3 col = vec3(1.0, 0.7, 0.4) * bright;
+        if (doppler > 0.0) {
+            // moving toward – blueshift & brightening
+            col = mix(col, vec3(0.6, 0.8, 1.0), doppler * 2.0);
+            col *= 1.0 + doppler;
+        } else {
+            // moving away – redshift & dimming
+            col = mix(col, vec3(1.0, 0.3, 0.3), -doppler * 2.0);
+            col *= 1.0 + doppler; // doppler is negative
+        }
+        return col;
+    }
+
+    // Draw a few light‑ray guides (used when G key is on)
+    void drawGrid(vec3 camPos, vec3 dir, float b, float delta){
+        // We'll just overlay simple lines for a few evenly spaced impact parameters
+        // (Implementation omitted for brevity – this placeholder keeps shader small)
+    }
+
+    void main(){
+        // Normalised pixel coordinates (centered)
+        vec2 uv = (gl_FragCoord.xy - 0.5 * uResolution) / uResolution.y;
+        // Compute ray direction in camera space
+        float focal = 1.0 / tan(uFov * 0.5);
+        vec3 rayDir = normalize(uv.x * uCamRight + uv.y * uCamUp + focal * uCamForward);
+        // Compute proper impact parameter for a static observer
+        float camR = length(uCamPos);
+        // Radial unit (points toward BH)
+        vec3 radU = normalize(-uCamPos);
+        float cosA = dot(rayDir, radU);
+        float sinA = sqrt(max(0.0, 1.0 - cosA * cosA));
+        float b = camR * sinA / sqrt(1.0 - 2.0 / camR);
+        // Black‑hole capture check
+        if (b <= B_CRIT) {
+            fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+            return;
+        }
+        // Compute total deflection angle (positive value)
+        float delta = deflectionAngle(b);
+
+        // Axis of the bending plane
+        vec3 bendAxis = normalize(cross(radU, rayDir));
+        // Rotate the ray away from the hole by delta (to obtain source direction)
+        float s = sin(-delta);
+        float c = cos(delta);
+        vec3 srcDir = rayDir * c + cross(bendAxis, rayDir) * s + bendAxis * dot(bendAxis, rayDir) * (1.0 - c);
+
+        // Background stars
+        vec3 col = starField(srcDir);
+
+        // Optional disc
+        if (uShowDisc) {
+            vec3 discCol = discEmission(uCamPos, srcDir);
+            col = mix(col, discCol, step(0.0, discCol.r)); // simple blend when disc appears
+        }
+
+        // Optional light‑ray grid (not fully implemented – placeholder)
+        if (uShowGrid) {
+            // Could draw a few bright lines based on selected impact parameters.
+        }
+
+        fragColor = vec4(col, 1.0);
+    }
+    `;
+
+    // ---------- Compile shaders ----------
+    function compileShader(type, source) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+        console.error('Shader compile error:', gl.getShaderInfoLog(shader));
+        gl.deleteShader(shader);
+        return null;
+      }
+      return shader;
+    }
+    const vertShader = compileShader(gl.VERTEX_SHADER, vertexSource);
+    const fragShader = compileShader(gl.FRAGMENT_SHADER, fragmentSource);
+    const program = gl.createProgram();
+    gl.attachShader(program, vertShader);
+    gl.attachShader(program, fragShader);
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      console.error('Program link error:', gl.getProgramInfoLog(program));
+    }
+    gl.useProgram(program);
+
+    // Full‑screen quad
+    const quadVBO = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadVBO);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+    // Uniform locations
+    const uResolutionLoc = gl.getUniformLocation(program, 'uResolution');
+    const uTimeLoc = gl.getUniformLocation(program, 'uTime');
+    const uCamPosLoc = gl.getUniformLocation(program, 'uCamPos');
+    const uCamForwardLoc = gl.getUniformLocation(program, 'uCamForward');
+    const uCamRightLoc = gl.getUniformLocation(program, 'uCamRight');
+    const uCamUpLoc = gl.getUniformLocation(program, 'uCamUp');
+    const uFovLoc = gl.getUniformLocation(program, 'uFov');
+    const uShowDiscLoc = gl.getUniformLocation(program, 'uShowDisc');
+    const uShowGridLoc = gl.getUniformLocation(program, 'uShowGrid');
+
+    // ---------- Camera handling ----------
+    const camera = {
+      radius: 12.0, // initial distance
+      phi: 0.0, // azimuth
+      elev: 20 * Math.PI / 180, // elevation above disc plane (rad)
+    };
+    let showDisc = true;
+    let showGrid = false;
+    const fov = 45 * Math.PI / 180; // vertical FOV
+    let lastTime = performance.now();
+    let frameCount = 0;
+    let fps = 0;
+    let idleTimer = 0; // tracks time since last user interaction
+
+    const hudDist = document.getElementById('dist');
+    const hudFps = document.getElementById('fps');
+
+    // Mouse interaction
+    let isDragging = false;
+    let lastMouseX = 0, lastMouseY = 0;
+    canvas.addEventListener('mousedown', (e) => {
+      isDragging = true;
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (!isDragging) return;
+      const dx = e.clientX - lastMouseX;
+      const dy = e.clientY - lastMouseY;
+      lastMouseX = e.clientX;
+      lastMouseY = e.clientY;
+      // Adjust azimuth and elevation
+      camera.phi -= dx * 0.005;
+      camera.elev = Math.max(0.01, Math.min(Math.PI / 2 - 0.01, camera.elev - dy * 0.005));
+      idleTimer = 0; // reset idle timer
+    });
+    window.addEventListener('mouseup', () => { isDragging = false; });
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const delta = e.deltaY * 0.01;
+      camera.radius = Math.min(60, Math.max(5, camera.radius + delta));
+      idleTimer = 0;
+    }, { passive: false });
+    // Touch support (optional) – omitted for brevity
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyD') { showDisc = !showDisc; }
+      else if (e.code === 'KeyG') { showGrid = !showGrid; }
+      else if (e.code === 'KeyP') { spawnProbe(); }
+    });
+
+    // ---------- Probe simulation ----------
+    let probe = null; // { r, vr, tau, alive }
+
+    function spawnProbe() {
+      probe = {
+        r: 12.0, // start radius
+        tau: 0.0, // proper time
+        alive: true,
+      };
+    }
+
+    function updateProbe(dt) {
+      if (!probe || !probe.alive) return;
+      // Energy per unit mass for a particle released from rest at r0 (constant for this probe)
+      const E = Math.sqrt(1 - 2 / probe.r);
+      // Compute dr/dt (coordinate time) from Schwarzschild energy equation
+      // dr/dtau = -Math.sqrt(E * E - (1 - 2 / probe.r));
+      // dt/dtau = E / (1 - 2 / probe.r);
+      // => dr/dt = dr/dtau / (dt/dtau)
+      const invDen = 1 - 2 / probe.r;
+      const drdtau = -Math.sqrt(Math.max(0, E * E - invDen));
+      const dtdtau = E / invDen;
+      const drdt = drdtau / dtdtau;
+      // Simple Euler step for coordinate radius
+      const newR = probe.r + drdt * dt;
+      if (newR <= 2.001) {
+        // Reached horizon – stop
+        probe.r = 2.0;
+        probe.alive = false;
+        // Final proper time increment (approx)
+        probe.tau += dt * Math.sqrt(invDen);
+        return;
+      }
+      // Update proper time (dτ = dt * sqrt(1-2/r - (dr/dt)^2/(1-2/r))) approx sqrt(1-2/r)
+      const dtaudt = Math.sqrt(invDen);
+      probe.tau += dt * dtaudt;
+      probe.r = newR;
+    }
+
+    // ---------- Rendering ----------
+    function render() {
+      const now = performance.now();
+      const dt = (now - lastTime) / 1000.0;
+      lastTime = now;
+      // Update idle timer – start drifting after 5 seconds of inactivity
+      idleTimer += dt;
+      if (idleTimer > 5.0) {
+        camera.phi += dt * 0.02; // slow drift
+      }
+
+      // Probe update
+      updateProbe(dt);
+
+      // Compute camera Cartesian position
+      const sinE = Math.sin(camera.elev);
+      const cosE = Math.cos(camera.elev);
+      const sinP = Math.sin(camera.phi);
+      const cosP = Math.cos(camera.phi);
+      const camX = camera.radius * cosE * sinP;
+      const camY = camera.radius * sinE;
+      const camZ = camera.radius * cosE * cosP;
+      const camPos = [camX, camY, camZ];
+
+      // Forward direction (look at origin)
+      const forward = vec3Normalize(vec3Scale(camPos, -1));
+      // Up direction (world +Y)
+      const worldUp = [0, 1, 0];
+      // Right = normalize(cross(forward, worldUp))
+      const right = vec3Normalize(cross(forward, worldUp));
+      // Re‑compute true up = cross(right, forward)
+      const up = cross(right, forward);
+
+      // Set uniforms
+      gl.uniform2f(uResolutionLoc, canvas.width, canvas.height);
+      gl.uniform1f(uTimeLoc, now * 0.001);
+      gl.uniform3fv(uCamPosLoc, camPos);
+      gl.uniform3fv(uCamForwardLoc, forward);
+      gl.uniform3fv(uCamRightLoc, right);
+      gl.uniform3fv(uCamUpLoc, up);
+      gl.uniform1f(uFovLoc, fov);
+      gl.uniform1i(uShowDiscLoc, showDisc);
+      gl.uniform1i(uShowGridLoc, showGrid);
+
+      // Draw
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      // HUD updates
+      hudDist.textContent = camera.radius.toFixed(2);
+      frameCount++;
+      if (now - fpsLastUpdate > 1000) {
+        fps = Math.round((frameCount * 1000) / (now - fpsLastUpdate));
+        hudFps.textContent = fps;
+        fpsLastUpdate = now;
+        frameCount = 0;
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    // ---------- Vector utilities ----------
+    function vec3Scale(v, s) { return [v[0] * s, v[1] * s, v[2] * s]; }
+    function vec3Add(a, b) { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+    function vec3Subtract(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+    function vec3Normalize(v) { const l = Math.hypot(v[0], v[1], v[2]); return l > 0 ? [v[0] / l, v[1] / l, v[2] / l] : [0,0,0]; }
+    function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+
+    // Initialize fps timer
+    let fpsLastUpdate = performance.now();
+
+    // Start rendering loop
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>

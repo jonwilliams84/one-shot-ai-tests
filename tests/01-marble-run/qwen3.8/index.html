@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Marble Run 3D — Pinball Sandbox</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0a0d18;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif; }
+  canvas { display: block; touch-action: none; }
+
+  #hud { position: fixed; top: 14px; left: 14px; display: flex; gap: 10px;
+    align-items: flex-start; z-index: 10; pointer-events: none; }
+  .panel { background: rgba(13,18,32,0.72); border: 1px solid rgba(120,170,255,0.18);
+    border-radius: 14px; padding: 14px 16px; backdrop-filter: blur(8px);
+    color: #cfe0ff; box-shadow: 0 8px 30px rgba(0,0,0,0.45); min-width: 190px; }
+  .panel h1 { font-size: 13px; letter-spacing: 4px; color: #8fd0ff; margin-bottom: 10px; }
+  .panel h1 span { color: #ffb84d; }
+  .stat { display: flex; justify-content: space-between; gap: 18px;
+    font-size: 13px; line-height: 1.9; }
+  .stat label { color: #7d8db0; text-transform: uppercase; font-size: 10px;
+    letter-spacing: 1.5px; align-self: center; }
+  .stat div { font-variant-numeric: tabular-nums; font-weight: 700; color: #fff;
+    min-width: 56px; text-align: right; }
+  #score { font-size: 21px; color: #aee6ff; }
+  #combo { color: #ffd54a; }
+  .icon { pointer-events: auto; width: 44px; height: 44px; border-radius: 12px;
+    border: 1px solid rgba(120,170,255,0.18); background: rgba(13,18,32,0.72);
+    color: #fff; font-size: 18px; cursor: pointer; backdrop-filter: blur(8px);
+    transition: transform .08s; }
+  .icon:hover { transform: translateY(-2px); }
+
+  #comboPop { position: fixed; top: 19%; left: 50%; transform: translateX(-50%);
+    font-size: 58px; font-weight: 900; letter-spacing: 2px; color: #ffd54a;
+    text-shadow: 0 0 30px rgba(255,180,60,0.65), 0 4px 14px rgba(0,0,0,0.55);
+    opacity: 0; z-index: 20; pointer-events: none; white-space: nowrap; }
+  #comboPop.pop { animation: pop 0.55s ease-out forwards; }
+  @keyframes pop {
+    0%   { opacity: 0; transform: translateX(-50%) scale(0.5); }
+    18%  { opacity: 1; transform: translateX(-50%) scale(1.12); }
+    35%  { transform: translateX(-50%) scale(1); }
+    100% { opacity: 0; transform: translateX(-50%) scale(1); }
+  }
+
+  #controls { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+    display: flex; gap: 10px; z-index: 10; }
+  #controls button { pointer-events: auto; padding: 11px 20px; font-size: 14px;
+    font-weight: 700; letter-spacing: 1.5px; color: #eaf2ff;
+    background: linear-gradient(180deg, rgba(70,110,190,0.92), rgba(40,70,140,0.92));
+    border: 1px solid rgba(140,180,255,0.35); border-radius: 12px; cursor: pointer;
+    transition: transform .08s, box-shadow .08s; }
+  #controls button:hover { transform: translateY(-2px);
+    box-shadow: 0 6px 18px rgba(60,120,255,0.35); }
+  #controls button:active { transform: translateY(0); }
+  #drop20.primary { background: linear-gradient(180deg, #ffcf6d, #ff8a3d);
+    border-color: rgba(255,210,130,0.55); color: #2a1503; font-size: 16px;
+    padding: 12px 26px; }
+
+  #hint { position: fixed; bottom: 16px; right: 16px; font-size: 11px;
+    line-height: 1.7; text-align: right; color: rgba(160,180,220,0.5);
+    z-index: 10; pointer-events: none; }
+
+  #fallback { position: fixed; inset: 0; display: flex; align-items: center;
+    justify-content: center; background: #0a0d18; color: #cfe0ff; z-index: 100;
+    font-size: 15px; text-align: center; padding: 30px; line-height: 1.8; }
+  #fallback h2 { color: #ffb84d; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+  <div id="hud">
+    <div class="panel">
+      <h1>MARBLE RUN <span>3D</span></h1>
+      <div class="stat"><label>Score</label><div id="score">0</div></div>
+      <div class="stat"><label>Combo</label><div id="combo">—</div></div>
+      <div class="stat"><label>Best</label><div id="best">0</div></div>
+      <div class="stat"><label>Marbles</label><div id="count">0</div></div>
+      <div class="stat"><label>Drained</label><div id="drained">0</div></div>
+    </div>
+    <button id="soundBtn" class="icon" title="Toggle sound (M)">🔊</button>
+  </div>
+
+  <div id="comboPop"></div>
+
+  <div id="controls">
+    <button id="drop1">DROP 1</button>
+    <button id="drop20" class="primary">DROP 20</button>
+    <button id="clear">CLEAR</button>
+  </div>
+
+  <div id="hint">click table = drop marble · drag = orbit · wheel = zoom<br/>
+    SPACE drop ×20 &nbsp;·&nbsp; D drop ×1 &nbsp;·&nbsp; C clear &nbsp;·&nbsp; M sound</div>
+
+  <div id="fallback" hidden>
+    <div>
+      <h2>Could not start the 3D sandbox</h2>
+      <p>Three.js could not be loaded from the CDN (offline?), or WebGL is unavailable
+         in this browser.<br/>Check your connection and reload the page.</p>
+    </div>
+  </div>
+
+  <script>
+    window.__marbleReady = false;
+    setTimeout(function () {
+      if (!window.__marbleReady) document.getElementById('fallback').hidden = false;
+    }, 6000);
+  </script>
+
+  <script type="module">
+  (async () => {
+    // ---------- load Three.js (with CDN fallback) ----------
+    let THREE;
+    try {
+      THREE = await import('https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js');
+    } catch (e1) {
+      try {
+        THREE = await import('https://unpkg.com/three@0.160.0/build/three.module.js');
+      } catch (e2) {
+        document.getElementById('fallback').hidden = false;
+        return;
+      }
+    }
+    window.__marbleReady = true;
+
+    // ================= constants =================
+    const GRAV = -20;              // m/s^2 (a bit heavier than real for a snappy feel)
+    const DT = 1 / 240;            // physics substep
+    const R = 0.085;               // marble radius
+    const REST = 0.5;              // wall restitution
+    const PX = 2, BACK = -3, FRONT = 3;   // playfield half-width / back / front
+    const DRAIN_HALF = 0.5, HOLE_Z = 2.55; // drain hole half-width & z start
+    const PEG_R = 0.07, PEG_H = 1.1, BUMP_R = 0.28;
+    const MAX_MARBLES = 80, COMBO_WINDOW = 1.6;
+    const FLOOR_SLOPE_Z = 1.0;     // playfield tilt toward the drain (like a real pinball table)
+    const CENTER_PULL = 0.5;       // gentle pull toward center x — guarantees nothing pockets
+
+    // ================= scene / camera / renderer =================
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x0a0d18);
+    scene.fog = new THREE.Fog(0x0a0d18, 15, 32);
+
+    const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 100);
+    let renderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true });
+    } catch (e) {
+      document.getElementById('fallback').hidden = false;
+      return;
+    }
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
+    document.body.appendChild(renderer.domElement);
+    const canvas = renderer.domElement;
+
+    // lights
+    scene.add(new THREE.HemisphereLight(0x99b4e6, 0x1a2030, 0.55));
+    const dir = new THREE.DirectionalLight(0xffffff, 1.6);
+    dir.position.set(4.5, 7.5, 2.5);
+    dir.castShadow = true;
+    dir.shadow.mapSize.set(2048, 2048);
+    dir.shadow.camera.left = -6; dir.shadow.camera.right = 6;
+    dir.shadow.camera.top = 6; dir.shadow.camera.bottom = -6;
+    dir.shadow.camera.near = 1; dir.shadow.camera.far = 25;
+    dir.shadow.bias = -0.0004;
+    scene.add(dir);
+    const rim = new THREE.PointLight(0x66aaff, 8, 14);
+    rim.position.set(0, 3.5, 5.5);
+    scene.add(rim);
+    const drainLight = new THREE.PointLight(0xffaa44, 3, 3);
+    drainLight.position.set(0, 0.8, 2.8);
+    scene.add(drainLight);
+
+    // ================= table =================
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(16, 48),
+      new THREE.MeshStandardMaterial({ color: 0x101527, roughness: 0.92 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.37;
+    ground.receiveShadow = true;
+    scene.add(ground);
+
+    const base = new THREE.Mesh(
+      new THREE.BoxGeometry(PX * 2 + 0.6, 0.33, (FRONT - BACK) + 0.6),
+      new THREE.MeshStandardMaterial({ color: 0x1a2233, roughness: 0.6, metalness: 0.35 })
+    );
+    base.position.set(0, -0.21, 0);
+    base.receiveShadow = true;
+    scene.add(base);
+
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0x232c44, roughness: 0.55, metalness: 0.25 });
+    function floorBox(w, d, x, z) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, 0.04, d), floorMat);
+      b.position.set(x, -0.02, z);
+      b.receiveShadow = true;
+      scene.add(b);
+    }
+    floorBox(4, 5.55, 0, -0.225);              // main floor (z: -3 .. 2.55)
+    floorBox(1.5, 0.45, -1.25, 2.775);         // front-left (x: -2 .. -0.5)
+    floorBox(1.5, 0.45, 1.25, 2.775);          // front-right (x: 0.5 .. 2)
+
+    // drain throat + glowing frame
+    const throat = new THREE.Mesh(
+      new THREE.BoxGeometry(1.0, 0.5, 0.45),
+      new THREE.MeshStandardMaterial({ color: 0x05070d, roughness: 1 })
+    );
+    throat.position.set(0, -0.28, 2.775);
+    scene.add(throat);
+    const drainMat = new THREE.MeshStandardMaterial({ color: 0x241505, emissive: 0xffa032, emissiveIntensity: 0.7, roughness: 0.5 });
+    function frameBox(w, d, x, z) {
+      const b = new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, d), drainMat);
+      b.position.set(x, 0.01, z);
+      scene.add(b);
+    }
+    frameBox(1.12, 0.06, 0, HOLE_Z - 0.03);
+    frameBox(0.06, 0.55, -0.53, 2.775);
+    frameBox(0.06, 0.55, 0.53, 2.775);
+
+    // glass walls
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x9fd4ff, transparent: true, opacity: 0.15,
+      roughness: 0.1, metalness: 0.4, depthWrite: false
+    });
+    function wall(w, d, x, z) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 1.0, d), glassMat);
+      m.position.set(x, 0.5, z);
+      scene.add(m);
+    }
+    wall(4.14, 0.06, 0, BACK - 0.03);
+    wall(0.06, 6.14, -PX - 0.03, 0);
+    wall(0.06, 6.14, PX + 0.03, 0);
+    wall(1.5, 0.06, -1.25, FRONT + 0.03);
+    wall(1.5, 0.06, 1.25, FRONT + 0.03);
+
+    // neon top trims
+    const trimMat = new THREE.MeshStandardMaterial({ color: 0x0d1b2e, emissive: 0x3d7dff, emissiveIntensity: 0.9, roughness: 0.4 });
+    function trim(w, d, x, z) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.05, d), trimMat);
+      m.position.set(x, 1.02, z);
+      scene.add(m);
+    }
+    trim(4.2, 0.09, 0, BACK - 0.03);
+    trim(0.09, 6.2, -PX - 0.03, 0);
+    trim(0.09, 6.2, PX + 0.03, 0);
+    trim(1.5, 0.09, -1.25, FRONT + 0.03);
+    trim(1.5, 0.09, 1.25, FRONT + 0.03);
+
+    // spawn ring marker
+    const spawnRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.55, 0.72, 40),
+      new THREE.MeshBasicMaterial({ color: 0x3d7dff, transparent: true, opacity: 0.25, side: THREE.DoubleSide })
+    );
+    spawnRing.rotation.x = -Math.PI / 2;
+    spawnRing.position.set(0, 0.012, -2.5);
+    scene.add(spawnRing);
+
+    // ================= pegs =================
+    const pegMat = new THREE.MeshStandardMaterial({ color: 0xd8e2f0, metalness: 0.75, roughness: 0.25 });
+    const pegGeo = new THREE.CylinderGeometry(PEG_R, PEG_R, PEG_H, 16);
+    const pegCapGeo = new THREE.SphereGeometry(PEG_R * 1.02, 16, 12);
+    const pegs = [
+      [-1.2, 0.2], [-0.4, 0.2], [0.4, 0.2], [1.2, 0.2],
+      [-0.8, 1.0], [0, 1.0], [0.8, 1.0],
+      [-1.0, -1.0], [0, -1.0], [1.0, -1.0]
+    ];
+    for (const [x, z] of pegs) {
+      const p = new THREE.Mesh(pegGeo, pegMat);
+      p.position.set(x, PEG_H / 2, z);
+      p.castShadow = true;
+      scene.add(p);
+      const cap = new THREE.Mesh(pegCapGeo, pegMat);
+      cap.position.set(x, PEG_H, z);
+      cap.castShadow = true;
+      scene.add(cap);
+    }
+
+    // ================= bumpers =================
+    const bumpers = [];
+    function mkBumper(x, z, color, freq) {
+      const capMat = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.3, roughness: 0.3, metalness: 0.1 });
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(BUMP_R, 24, 16), capMat);
+      cap.position.set(x, BUMP_R, z);
+      cap.castShadow = true;
+      scene.add(cap);
+      const ringMat = new THREE.MeshStandardMaterial({ color: 0x111111, emissive: color, emissiveIntensity: 0.5 });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(BUMP_R + 0.05, 0.03, 10, 32), ringMat);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(x, 0.035, z);
+      scene.add(ring);
+      bumpers.push({ x, z, cap, capMat, ringMat, flash: 0, freq });
+    }
+    mkBumper(-1.5, -1.9, 0xff5533, 660);
+    mkBumper(0, -1.4, 0xffb84d, 880);
+    mkBumper(1.5, -1.9, 0xff3d7f, 990);
+
+    // ================= ramps (angled slabs) =================
+    const ramps = [];
+    function addRamp(p0, upVec, axisVec, width, color) {
+      const up = upVec.clone().normalize();
+      const axis = axisVec.clone().normalize();
+      const n = new THREE.Vector3().crossVectors(axis, up).normalize();
+      if (n.y < 0) n.negate();
+      const L = upVec.length();
+      const ramp = { p0: p0.clone(), up, axis, n, L, halfW: width / 2 };
+      ramps.push(ramp);
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.25 })
+      );
+      mesh.scale.set(L, 0.07, width);
+      mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(up, n, axis));
+      // slab top face == collision plane (mesh sits on the -n side of it)
+      mesh.position.copy(p0).addScaledVector(up, L / 2).addScaledVector(n, -0.035);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+      return ramp;
+    }
+    // bottom funnels: low at the drain corridor (x=±0.5), rising toward the walls —
+    // combined with the center pull they sweep every side-marble into the drain
+    addRamp(new THREE.Vector3(-0.5, 0, 2.15), new THREE.Vector3(-1.5, 0.5, 0), new THREE.Vector3(0, 0, 1), 1.3, 0x2fbf9a);
+    addRamp(new THREE.Vector3(0.5, 0, 2.15), new THREE.Vector3(1.5, 0.5, 0), new THREE.Vector3(0, 0, 1), 1.3, 0x2fbf9a);
+
+    // ================= audio (procedural Web Audio) =================
+    const SFX = (() => {
+      let ctx = null, master = null, noiseBuf = null;
+      let enabled = true, budget = 0;
+
+      function ensure() {
+        if (ctx) return;
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) { enabled = false; return; }
+        ctx = new AC();
+        master = ctx.createGain();
+        master.gain.value = 0.6;
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -18; comp.knee.value = 20; comp.ratio.value = 8;
+        master.connect(comp); comp.connect(ctx.destination);
+        noiseBuf = ctx.createBuffer(1, (ctx.sampleRate * 0.25) | 0, ctx.sampleRate);
+        const d = noiseBuf.getChannelData(0);
+        for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      }
+      const ok = () => enabled && ctx && ctx.state === 'running' && budget-- > 0;
+      const t0 = () => ctx.currentTime;
+      const w = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+      function tone(o) {
+        const osc = ctx.createOscillator();
+        osc.type = o.type || 'sine';
+        osc.frequency.setValueAtTime(o.f, t0());
+        if (o.slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(30, o.slideTo), t0() + o.dur);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t0());
+        g.gain.exponentialRampToValueAtTime(Math.max(0.001, o.gain), t0() + (o.attack || 0.004));
+        g.gain.exponentialRampToValueAtTime(0.0001, t0() + o.dur);
+        osc.connect(g); g.connect(master);
+        osc.start(t0()); osc.stop(t0() + o.dur + 0.05);
+      }
+      function burst(o) {
+        const s = ctx.createBufferSource(); s.buffer = noiseBuf;
+        s.playbackRate.value = 0.8 + Math.random() * 0.4;
+        const f = ctx.createBiquadFilter();
+        f.type = o.ftype || 'lowpass'; f.frequency.value = o.freq; f.Q.value = o.q || 0.8;
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, t0());
+        g.gain.exponentialRampToValueAtTime(Math.max(0.001, o.gain), t0() + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0() + o.dur);
+        s.connect(f); f.connect(g); g.connect(master);
+        s.start(t0()); s.stop(t0() + o.dur + 0.05);
+      }
+
+      return {
+        resume() { ensure(); if (ctx && ctx.state === 'suspended') ctx.resume(); },
+        toggle() { enabled = !enabled; if (enabled) ensure(); return enabled; },
+        beginFrame() { budget = 8; },
+        spawn() { if (ok()) tone({ f: 1100 + Math.random() * 300, type: 'triangle', dur: 0.05, gain: 0.05 }); },
+        peg(speed) {
+          if (!ok()) return;
+          tone({ f: w(500 + speed * 130, 300, 1500) * (0.97 + Math.random() * 0.06),
+            type: 'triangle', dur: 0.06, gain: w(0.06 + speed * 0.03, 0, 0.22) });
+        },
+        wall(speed) {
+          if (!ok() || speed < 1.0) return;
+          burst({ dur: 0.05, gain: w(speed * 0.018, 0.03, 0.18), freq: 500 + speed * 60 });
+          tone({ f: 100 + speed * 10, dur: 0.08, gain: w(speed * 0.015, 0.02, 0.12) });
+        },
+        bumper(b) {
+          if (!ok()) return;
+          tone({ f: b.freq, dur: 0.25, gain: 0.3 });
+          tone({ f: b.freq * 1.498, dur: 0.18, gain: 0.1 });
+          burst({ dur: 0.04, gain: 0.12, freq: 2800, ftype: 'highpass' });
+        },
+        drain() {
+          if (!ok()) return;
+          tone({ f: 340, slideTo: 85, dur: 0.4, gain: 0.32 });
+          burst({ dur: 0.25, gain: 0.1, freq: 350 });
+        },
+        tick(speed) {
+          if (!ok()) return;
+          tone({ f: 2000 + Math.random() * 600, dur: 0.03, gain: w(speed * 0.012, 0.01, 0.07) });
+        },
+      };
+    })();
+
+    // ================= HUD / score / combo =================
+    const el = id => document.getElementById(id);
+    const scoreEl = el('score'), comboEl = el('combo'), bestEl = el('best'),
+      countEl = el('count'), drainedEl = el('drained'), popEl = el('comboPop');
+    let score = 0, combo = 0, bestCombo = 0, comboClock = 0, drained = 0;
+
+    function updateHud() {
+      scoreEl.textContent = score.toLocaleString();
+      comboEl.textContent = combo > 1 ? '×' + combo : '—';
+      bestEl.textContent = String(bestCombo);
+      countEl.textContent = String(marbles.length);
+      drainedEl.textContent = String(drained);
+    }
+    function addHit(points) {
+      combo = comboClock > 0 ? combo + 1 : 1;
+      comboClock = COMBO_WINDOW;
+      if (combo > bestCombo) bestCombo = combo;
+      score += points * combo;
+      updateHud();
+      if (combo >= 2) {
+        popEl.textContent = 'COMBO ×' + combo;
+        popEl.style.color = 'hsl(' + (45 + Math.min(combo, 18) * 5) + ', 100%, 62%)';
+        popEl.classList.remove('pop');
+        void popEl.offsetWidth;
+        popEl.classList.add('pop');
+      }
+    }
+
+    // ================= marbles =================
+    const marbleGeo = new THREE.SphereGeometry(1, 24, 16);
+    let marbles = [];
+
+    function spawnMarble(x, z) {
+      if (marbles.length >= MAX_MARBLES) { removeMarble(marbles[0]); cleanupDead(); }
+      const mat = new THREE.MeshStandardMaterial({
+        color: new THREE.Color().setHSL(Math.random(), 0.75, 0.55),
+        roughness: 0.18, metalness: 0.35
+      });
+      const mesh = new THREE.Mesh(marbleGeo, mat);
+      mesh.scale.setScalar(R);
+      mesh.castShadow = true;
+      scene.add(mesh);
+      const m = {
+        mesh, mat, dead: false,
+        pos: new THREE.Vector3(x, 2.6 + Math.random() * 0.4, z),
+        vel: new THREE.Vector3((Math.random() - 0.5) * 1.4, -0.3, 0.5 + Math.random() * 0.6)
+      };
+      mesh.position.copy(m.pos);
+      marbles.push(m);
+      SFX.spawn();
+      updateHud();
+    }
+    function removeMarble(m) { if (!m.dead) m.dead = true; }
+    function cleanupDead() {
+      for (const m of marbles) if (m.dead) { scene.remove(m.mesh); m.mat.dispose(); }
+      marbles = marbles.filter(m => !m.dead);
+    }
+
+    // ================= physics =================
+    const _v = new THREE.Vector3();
+    const _v2 = new THREE.Vector3();
+    let drainPulse = 0;
+
+    function collideStatic(m) {
+      const p = m.pos, v = m.vel;
+      const inHole = Math.abs(p.x) < DRAIN_HALF - 0.02 && p.z > HOLE_Z;
+
+      // floor (except over the drain hole)
+      if (!inHole && p.y < R) {
+        p.y = R;
+        if (v.y < 0) {
+          const imp = -v.y;
+          v.y = imp > 1.4 ? imp * 0.45 : 0;
+          v.x *= 0.992; v.z *= 0.992;
+          if (imp > 1.6) SFX.wall(imp);
+        }
+      }
+      // fell into the drain
+      if (inHole && p.y < -0.4) {
+        addHit(500);
+        drained++;
+        SFX.drain();
+        drainPulse = 1;
+        removeMarble(m);
+        return;
+      }
+
+      // walls
+      if (p.x < -PX + R) { p.x = -PX + R; if (v.x < 0) { SFX.wall(-v.x); v.x = -v.x * REST; } }
+      else if (p.x > PX - R) { p.x = PX - R; if (v.x > 0) { SFX.wall(v.x); v.x = -v.x * REST; } }
+      if (p.z < BACK + R) { p.z = BACK + R; if (v.z < 0) { SFX.wall(-v.z); v.z = -v.z * REST; } }
+      else if (p.z > FRONT - R && Math.abs(p.x) > DRAIN_HALF - 0.02) {
+        p.z = FRONT - R;
+        if (v.z > 0) { SFX.wall(v.z); v.z = -v.z * REST; }
+      }
+
+      // pegs
+      for (const peg of pegs) {
+        const dx = p.x - peg[0], dz = p.z - peg[1];
+        const rr = R + PEG_R, d2 = dx * dx + dz * dz;
+        if (d2 < rr * rr && d2 > 1e-9) {
+          const d = Math.sqrt(d2), nx = dx / d, nz = dz / d;
+          p.x = peg[0] + nx * rr; p.z = peg[1] + nz * rr;
+          const vn = v.x * nx + v.z * nz;
+          if (vn < -0.4) {
+            v.x -= 1.55 * vn * nx; v.z -= 1.55 * vn * nz;
+            SFX.peg(-vn);
+            addHit(25);
+          }
+        }
+      }
+
+      // bumpers (launching spheres)
+      for (const b of bumpers) {
+        _v.set(p.x - b.x, p.y - BUMP_R, p.z - b.z);
+        const d = _v.length(), rr = R + BUMP_R;
+        if (d < rr && d > 1e-6) {
+          _v.multiplyScalar(1 / d);
+          p.set(b.x + _v.x * rr, BUMP_R + _v.y * rr, b.z + _v.z * rr);
+          const vn = v.dot(_v);
+          if (vn < 0) {
+            v.addScaledVector(_v, -(1 + 0.4) * vn);
+            v.addScaledVector(_v, 3.2);   // pinball kick
+            b.flash = 1;
+            SFX.bumper(b);
+            addHit(100);
+          }
+        }
+      }
+
+      // ramps (slab collision)
+      for (const r of ramps) {
+        _v.subVectors(p, r.p0);
+        const t = _v.dot(r.up), w = _v.dot(r.axis), h = _v.dot(r.n);
+        if (t < -R || t > r.L + R || Math.abs(w) > r.halfW + R || h < -R * 2) continue;
+        if (h < R) {
+          p.addScaledVector(r.n, Math.min(R - h, 0.12)); // ramp lip: climb in ~2 substeps, no teleport
+          const vn = v.dot(r.n);
+          if (vn < -0.3) {
+            v.addScaledVector(r.n, -(1 + 0.3) * vn);
+            if (-vn > 2.2) SFX.tick(-vn);
+          }
+          v.x *= 0.9995; v.z *= 0.9995;
+        }
+      }
+    }
+
+    function collideMarbles() {
+      for (let i = 0; i < marbles.length; i++) {
+        const a = marbles[i];
+        if (a.dead) continue;
+        for (let j = i + 1; j < marbles.length; j++) {
+          const b = marbles[j];
+          if (b.dead) continue;
+          _v.subVectors(a.pos, b.pos);
+          const d2 = _v.lengthSq(), min = R * 2;
+          if (d2 >= min * min || d2 < 1e-9) continue;
+          const d = Math.sqrt(d2);
+          _v.multiplyScalar(1 / d);
+          const push = (min - d) * 0.5;
+          a.pos.addScaledVector(_v, push);
+          b.pos.addScaledVector(_v, -push);
+          _v2.set(a.vel.x - b.vel.x, a.vel.y - b.vel.y, a.vel.z - b.vel.z);
+          const vn = _v2.dot(_v);
+          if (vn < 0) {
+            const jimp = -(1 + 0.8) * vn * 0.5;
+            a.vel.addScaledVector(_v, jimp);
+            b.vel.addScaledVector(_v, -jimp);
+            if (-vn > 2.5) SFX.tick(-vn);
+          }
+        }
+      }
+    }
+
+    function physStep(dt) {
+      for (const m of marbles) {
+        if (m.dead) continue;
+        m.vel.y += GRAV * dt;
+        m.vel.z += FLOOR_SLOPE_Z * dt;           // table tilt toward the drain
+        m.vel.x += -CENTER_PULL * m.pos.x * dt;  // gentle pull toward center
+        m.vel.multiplyScalar(1 - 0.1 * dt);
+        m.pos.addScaledVector(m.vel, dt);
+      }
+      for (const m of marbles) if (!m.dead) collideStatic(m);
+      collideMarbles();
+    }
+
+    // ================= camera orbit =================
+    let yaw = 0.38, pitch = 0.46, dist = 8.4;
+    const camTarget = new THREE.Vector3(0, 0.45, 0.1);
+    function updateCamera() {
+      const cp = Math.cos(pitch);
+      camera.position.set(
+        camTarget.x + dist * cp * Math.sin(yaw),
+        camTarget.y + dist * Math.sin(pitch),
+        camTarget.z + dist * cp * Math.cos(yaw)
+      );
+      camera.lookAt(camTarget);
+    }
+
+    // pointer: drag = orbit, click = drop marble, wheel = zoom
+    const ray = new THREE.Raycaster();
+    const dropPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const hitP = new THREE.Vector3();
+    let dragging = false, px = 0, py = 0, moved = 0;
+
+    canvas.addEventListener('pointerdown', e => {
+      dragging = true; moved = 0;
+      px = e.clientX; py = e.clientY;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!dragging) return;
+      const dx = e.clientX - px, dy = e.clientY - py;
+      px = e.clientX; py = e.clientY;
+      moved += Math.abs(dx) + Math.abs(dy);
+      yaw -= dx * 0.005;
+      pitch = Math.min(1.4, Math.max(0.08, pitch + dy * 0.004));
+    });
+    canvas.addEventListener('pointerup', e => {
+      dragging = false;
+      if (moved < 8) {
+        SFX.resume();
+        ray.setFromCamera(new THREE.Vector2(
+          (e.clientX / innerWidth) * 2 - 1,
+          -(e.clientY / innerHeight) * 2 + 1
+        ), camera);
+        if (ray.ray.intersectPlane(dropPlane, hitP)) {
+          const x = Math.min(PX - 0.3, Math.max(-PX + 0.3, hitP.x));
+          const z = Math.min(FRONT - 0.3, Math.max(BACK + 0.3, hitP.z));
+          spawnMarble(x, z);
+        }
+      }
+    });
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      dist = Math.min(15, Math.max(3.2, dist * Math.exp(e.deltaY * 0.0012)));
+    }, { passive: false });
+
+    // ================= controls =================
+    const rand = (a, b) => a + Math.random() * (b - a);
+    function doDrop(n) {
+      SFX.resume();
+      for (let i = 0; i < n; i++) spawnMarble(rand(-1.5, 1.5), rand(-2.75, -2.35));
+    }
+    function doClear() {
+      for (const m of marbles) removeMarble(m);
+      cleanupDead();
+      updateHud();
+    }
+    function toggleSound(btn) {
+      SFX.resume();
+      const on = SFX.toggle();
+      btn.textContent = on ? '🔊' : '🔇';
+    }
+    el('drop1').addEventListener('click', e => { doDrop(1); e.currentTarget.blur(); });
+    el('drop20').addEventListener('click', e => { doDrop(20); e.currentTarget.blur(); });
+    el('clear').addEventListener('click', e => { doClear(); e.currentTarget.blur(); });
+    el('soundBtn').addEventListener('click', e => { toggleSound(e.currentTarget); e.currentTarget.blur(); });
+    window.addEventListener('keydown', e => {
+      const k = e.key.toLowerCase();
+      if (k === ' ') { e.preventDefault(); doDrop(20); }
+      else if (k === 'd') doDrop(1);
+      else if (k === 'c') doClear();
+      else if (k === 'm') toggleSound(el('soundBtn'));
+    });
+    window.addEventListener('pointerdown', () => SFX.resume());
+    window.addEventListener('keydown', () => SFX.resume());
+
+    // ================= resize =================
+    window.addEventListener('resize', () => {
+      camera.aspect = innerWidth / innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(innerWidth, innerHeight);
+    });
+
+    // ================= main loop =================
+    let last = performance.now(), acc = 0;
+    function frame(now) {
+      requestAnimationFrame(frame);
+      const dtReal = Math.min(0.05, (now - last) / 1000) || 0.016;
+      last = now;
+      SFX.beginFrame();
+
+      if (comboClock > 0) {
+        comboClock -= dtReal;
+        if (comboClock <= 0) { combo = 0; updateHud(); }
+      }
+
+      acc = Math.min(acc + dtReal, 0.06);
+      while (acc >= DT) { physStep(DT); acc -= DT; }
+      if (marbles.some(m => m.dead)) cleanupDead();
+      for (const m of marbles) m.mesh.position.copy(m.pos);
+
+      // bumper flash decay
+      for (const b of bumpers) {
+        if (b.flash > 0) b.flash = Math.max(0, b.flash - dtReal * 5);
+        b.capMat.emissiveIntensity = 0.3 + b.flash * 2.6;
+        b.ringMat.emissiveIntensity = 0.5 + b.flash * 1.8;
+        b.cap.scale.setScalar(1 + b.flash * 0.1);
+      }
+      // drain glow pulse
+      if (drainPulse > 0) drainPulse = Math.max(0, drainPulse - dtReal * 2.2);
+      drainMat.emissiveIntensity = 0.7 + drainPulse * 2.5;
+      drainLight.intensity = 3 + drainPulse * 8;
+
+      updateCamera();
+      renderer.render(scene, camera);
+    }
+
+    updateHud();
+    doDrop(5);            // welcome batch
+    requestAnimationFrame(frame);
+  })();
+  </script>
+</body>
+</html>

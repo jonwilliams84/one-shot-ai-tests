@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lunar Lander</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #07070a; color: #fff; font-family: monospace; overflow: hidden; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+  canvas { display: block; max-width: 100%; max-height: 100%; }
+  #msg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 52px; font-weight: bold; text-align: center; pointer-events: none; user-select: none; white-space: pre-line; }
+  #hint { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); font-size: 14px; color: #666; pointer-events: none; user-select: none; }
+</style>
+</head>
+<body>
+<canvas id="c" width="1200" height="700"></canvas>
+<div id="msg"></div>
+<div id="hint">Arrow keys: turn / thrust &nbsp;·&nbsp; R: restart</div>
+<script>
+(function () {
+  const W = 1200, H = 700;
+  const DT = 1 / 60;
+  const GROUND = [
+    [0, 560], [150, 600], [300, 480], [450, 640], [600, 520],
+    [750, 620], [850, 620], [950, 620], [1050, 540], [1200, 600]
+  ];
+  const PAD_X0 = 850, PAD_X1 = 950, PAD_Y = 620;
+
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+
+  let x = 200, y = 80, vx = 60, vy = 0, angle = 0, fuel = 100;
+  let status = 'flying';
+  let score = 0;
+  let keys = { left: false, right: false, up: false };
+
+  let clockRunning = true;
+  let stepsToRun = 0;
+  let forcedInput = { left: false, right: false, up: false };
+
+  let audioCtx = null;
+  let engineOsc = null;
+  let engineGain = null;
+  let engineWasOn = false;
+
+  let particles = [];
+  let endedSoundPlayed = false;
+
+  function resetGame() {
+    x = 200; y = 80; vx = 60; vy = 0; angle = 0; fuel = 100;
+    status = 'flying'; score = 0;
+    particles = [];
+    endedSoundPlayed = false;
+    stopEngineSound();
+    document.getElementById('msg').textContent = '';
+  }
+
+  function groundY(xx) {
+    if (xx <= GROUND[0][0]) return GROUND[0][1];
+    if (xx >= GROUND[GROUND.length - 1][0]) return GROUND[GROUND.length - 1][1];
+    for (let i = 0; i < GROUND.length - 1; i++) {
+      const x1 = GROUND[i][0], x2 = GROUND[i + 1][0];
+      if (xx >= x1 && xx <= x2) {
+        const t = (xx - x1) / (x2 - x1);
+        return GROUND[i][1] + t * (GROUND[i + 1][1] - GROUND[i][1]);
+      }
+    }
+    return GROUND[GROUND.length - 1][1];
+  }
+
+  function angleNorm(a) {
+    return ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+  }
+
+  function spawnFlame() {
+    const s = Math.sin(angle), c = Math.cos(angle);
+    const ox = x - 14 * s;
+    const oy = y + 14 * c;
+    for (let i = 0; i < 3; i++) {
+      particles.push({
+        x: ox + (Math.random() - 0.5) * 6,
+        y: oy + (Math.random() - 0.5) * 6,
+        vx: -s * (50 + Math.random() * 80) + (Math.random() - 0.5) * 30,
+        vy: c * (50 + Math.random() * 80) + (Math.random() - 0.5) * 30,
+        life: 0.15 + Math.random() * 0.15,
+        type: 'flame'
+      });
+    }
+  }
+
+  function spawnCrashParticles() {
+    for (let i = 0; i < 40; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 40 + Math.random() * 260;
+      particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.4 + Math.random() * 1.2, type: 'crash' });
+    }
+  }
+
+  function updateParticles(dt) {
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.life -= dt;
+      if (p.life <= 0) particles.splice(i, 1);
+    }
+  }
+
+  function endGame(landed) {
+    if (status !== 'flying') return;
+    status = landed ? 'landed' : 'crashed';
+    score = landed ? 1000 + Math.floor(10 * fuel) : 0;
+    vx = 0; vy = 0;
+    stopEngineSound();
+    if (landed) { playLandingSound(); endedSoundPlayed = true; }
+    else { spawnCrashParticles(); playCrashSound(); endedSoundPlayed = true; }
+  }
+
+  function stepPhysics(input) {
+    if (status !== 'flying') return;
+
+    // 1. turn
+    const turnDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    angle += turnDir * 120 * (Math.PI / 180) * DT;
+
+    // 2. change velocity
+    vy += 40 * DT;
+    let engineOn = false;
+    if (input.up && fuel > 0) {
+      engineOn = true;
+      const acc = 100 * DT;
+      vx += acc * Math.sin(angle);
+      vy -= acc * Math.cos(angle);
+      fuel -= 12 * DT;
+      if (fuel < 0) fuel = 0;
+      spawnFlame();
+    }
+    if (engineOn !== engineWasOn) {
+      if (engineOn) startEngineSound(); else stopEngineSound();
+      engineWasOn = engineOn;
+    }
+
+    // 3. change position
+    x += vx * DT;
+    y += vy * DT;
+
+    if (x < 0 || x > W || y < 0) { endGame(false); return; }
+
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const corners = [[-12, -14], [12, -14], [12, 14], [-12, 14]];
+    let hit = false;
+    for (const [lx, ly] of corners) {
+      const wx = x + lx * c - ly * s;
+      const wy = y + lx * s + ly * c;
+      if (wy >= groundY(wx)) { hit = true; break; }
+    }
+    if (hit) {
+      const overPad = x - 12 >= PAD_X0 && x + 12 <= PAD_X1;
+      const slowDown = vy <= 40;
+      const slowSide = Math.abs(vx) <= 20;
+      const upright = Math.abs(angleNorm(angle)) <= 10 * Math.PI / 180;
+      endGame(overPad && slowDown && slowSide && upright);
+    }
+  }
+
+  function ensureAudio() {
+    if (audioCtx) return;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    audioCtx = new Ctx();
+  }
+
+  function startEngineSound() {
+    ensureAudio();
+    if (!audioCtx || engineOsc) return;
+    engineOsc = audioCtx.createOscillator();
+    engineGain = audioCtx.createGain();
+    engineOsc.type = 'sawtooth';
+    engineOsc.frequency.setValueAtTime(100, audioCtx.currentTime);
+    engineGain.gain.setValueAtTime(0.05, audioCtx.currentTime);
+    engineOsc.connect(engineGain);
+    engineGain.connect(audioCtx.destination);
+    try { engineOsc.start(); } catch (e) {}
+  }
+
+  function stopEngineSound() {
+    if (!engineOsc) return;
+    const t = audioCtx ? audioCtx.currentTime : 0;
+    try {
+      if (engineGain) engineGain.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+      engineOsc.stop(t + 0.15);
+    } catch (e) {}
+    engineOsc = null;
+    engineGain = null;
+  }
+
+  function playTone(f0, f1, dur, type, g) {
+    if (!audioCtx) return;
+    const o = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(f0, audioCtx.currentTime);
+    if (f1) o.frequency.exponentialRampToValueAtTime(f1, audioCtx.currentTime + dur);
+    gain.gain.setValueAtTime(g || 0.1, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
+    o.connect(gain);
+    gain.connect(audioCtx.destination);
+    try { o.start(); o.stop(audioCtx.currentTime + dur); } catch (e) {}
+  }
+
+  function playLandingSound() {
+    playTone(220, 880, 0.4, 'square', 0.08);
+    setTimeout(function () { playTone(330, 1320, 0.4, 'square', 0.08); }, 150);
+  }
+
+  function playCrashSound() {
+    if (!audioCtx) return;
+    const len = audioCtx.sampleRate * 0.35;
+    const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const n = audioCtx.createBufferSource();
+    n.buffer = buf;
+    const g = audioCtx.createGain();
+    g.gain.setValueAtTime(0.15, audioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.35);
+    n.connect(g);
+    g.connect(audioCtx.destination);
+    try { n.start(); n.stop(audioCtx.currentTime + 0.35); } catch (e) {}
+  }
+
+  window.addEventListener('keydown', function (e) {
+    ensureAudio();
+    if (e.key === 'ArrowLeft') { keys.left = true; e.preventDefault(); }
+    else if (e.key === 'ArrowRight') { keys.right = true; e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { keys.up = true; e.preventDefault(); }
+    else if (e.key.toLowerCase() === 'r') { resetGame(); }
+  });
+
+  window.addEventListener('keyup', function (e) {
+    if (e.key === 'ArrowLeft') keys.left = false;
+    else if (e.key === 'ArrowRight') keys.right = false;
+    else if (e.key === 'ArrowUp') keys.up = false;
+  });
+
+  window.lander = {
+    state: function () {
+      return { x: x, y: y, vx: vx, vy: vy, angle: angle, fuel: fuel, status: status, score: score };
+    },
+    reset: function () {
+      resetGame();
+      clockRunning = true;
+      stepsToRun = 0;
+    },
+    step: function (n, input) {
+      clockRunning = false;
+      stepsToRun = Math.max(0, n | 0);
+      forcedInput = {
+        left: !!input && !!input.left,
+        right: !!input && !!input.right,
+        up: !!input && !!input.up
+      };
+    }
+  };
+
+  function draw() {
+    ctx.fillStyle = '#07070a';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.beginPath();
+    ctx.moveTo(GROUND[0][0], GROUND[0][1]);
+    for (let i = 1; i < GROUND.length; i++) ctx.lineTo(GROUND[i][0], GROUND[i][1]);
+    ctx.strokeStyle = '#6b6b6b';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(PAD_X0, PAD_Y);
+    ctx.lineTo(PAD_X1, PAD_Y);
+    ctx.strokeStyle = '#2ecc40';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.fillStyle = '#e8e8e8';
+    ctx.fillRect(-12, -14, 24, 28);
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(-12, -14, 24, 28);
+    ctx.beginPath();
+    ctx.moveTo(0, -14);
+    ctx.lineTo(0, -17);
+    ctx.strokeStyle = '#ffd766';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.restore();
+
+    for (let i = 0; i < particles.length; i++) {
+      const p = particles[i];
+      ctx.globalAlpha = Math.min(1, Math.max(0, p.life));
+      ctx.fillStyle = p.type === 'flame' ? '#ffb84d' : '#ffffff';
+      ctx.fillRect(p.x - 1.5, p.y - 1.5, 3, 3);
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '18px monospace';
+    const downSafe = vy <= 40;
+    const sideSafe = Math.abs(vx) <= 20;
+    ctx.fillText('FUEL ' + Math.floor(fuel), 10, 22);
+    ctx.fillStyle = downSafe ? '#2ecc40' : '#ff4444';
+    ctx.fillText('DOWN ' + vy.toFixed(1), 10, 46);
+    ctx.fillStyle = sideSafe ? '#2ecc40' : '#ff4444';
+    ctx.fillText('SIDE ' + vx.toFixed(1), 10, 70);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('ANGLE ' + (angleNorm(angle) * 180 / Math.PI).toFixed(1) + '\u00b0', 10, 94);
+
+    const msgEl = document.getElementById('msg');
+    if (status === 'landed') {
+      msgEl.textContent = 'LANDED\nScore: ' + score;
+      msgEl.style.color = '#2ecc40';
+    } else if (status === 'crashed') {
+      msgEl.textContent = 'CRASHED';
+      msgEl.style.color = '#ff4444';
+    } else {
+      msgEl.textContent = '';
+    }
+  }
+
+  let last = null, acc = 0;
+  function frame(now) {
+    if (!last) last = now;
+    var dt = Math.min((now - last) / 1000, 0.1);
+    last = now;
+    if (stepsToRun > 0) {
+      var input = forcedInput;
+      var n = stepsToRun; stepsToRun = 0;
+      while (n-- > 0 && status === 'flying') {
+        stepPhysics(input);
+        updateParticles(DT);
+      }
+    } else if (clockRunning) {
+      acc += dt;
+      while (acc >= DT) {
+        stepPhysics({ left: keys.left, right: keys.right, up: keys.up });
+        updateParticles(DT);
+        acc -= DT;
+      }
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+
+  function fit() {
+    var scale = Math.min(innerWidth / W, innerHeight / H);
+    canvas.style.width = (W * scale) + 'px';
+    canvas.style.height = (H * scale) + 'px';
+  }
+  window.addEventListener('resize', fit);
+  fit();
+})();
+</script>
+</body>
+</html>

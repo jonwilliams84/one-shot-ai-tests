@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Rubik's Cube Solver</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            padding: 20px;
+            color: #fff;
+            overflow: hidden;
+        }
+        h1 {
+            margin-bottom: 20px;
+            text-shadow: 0 0 20px rgba(255,255,255,0.3);
+            font-size: 2.5em;
+        }
+        #container {
+            display: flex;
+            gap: 40px;
+            align-items: flex-start;
+            flex-wrap: wrap;
+            justify-content: center;
+        }
+        #cube-container {
+            position: relative;
+            width: 500px;
+            height: 500px;
+            perspective: 1000px;
+        }
+        #scene {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            transform-style: preserve-3d;
+            transition: transform 0.1s ease-out;
+        }
+        #controls {
+            background: rgba(255,255,255,0.1);
+            padding: 25px;
+            border-radius: 15px;
+            backdrop-filter: blur(10px);
+            min-width: 280px;
+        }
+        .button-group {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+        button {
+            padding: 12px 24px;
+            font-size: 16px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.3s;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+        #scramble-btn {
+            background: linear-gradient(135deg, #667eea, #764ba2);
+            color: white;
+        }
+        #solve-btn {
+            background: linear-gradient(135deg, #11998e, #38ef7d);
+            color: white;
+        }
+        #reset-btn {
+            background: linear-gradient(135deg, #eb3349, #f45c43);
+            color: white;
+        }
+        button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 20px rgba(0,0,0,0.3);
+        }
+        button:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            transform: none;
+        }
+        .slider-group {
+            margin-bottom: 20px;
+        }
+        .slider-group label {
+            display: block;
+            margin-bottom: 8px;
+            font-size: 14px;
+            color: #ccc;
+        }
+        input[type="range"] {
+            width: 100%;
+            height: 8px;
+            border-radius: 4px;
+            background: rgba(255,255,255,0.2);
+            outline: none;
+            -webkit-appearance: none;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            background: #667eea;
+            cursor: pointer;
+        }
+        #solution-display {
+            background: rgba(0,0,0,0.3);
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 15px;
+            min-height: 60px;
+            max-height: 150px;
+            overflow-y: auto;
+            font-family: monospace;
+            font-size: 14px;
+            line-height: 1.6;
+        }
+        .solution-move {
+            display: inline-block;
+            padding: 2px 6px;
+            margin: 2px;
+            border-radius: 4px;
+            background: rgba(255,255,255,0.1);
+            transition: all 0.2s;
+        }
+        .solution-move.current {
+            background: #38ef7d;
+            color: #000;
+            font-weight: bold;
+            transform: scale(1.2);
+        }
+        .solution-move.done {
+            opacity: 0.4;
+        }
+        #stats {
+            font-size: 14px;
+            color: #ccc;
+        }
+        #stats div {
+            margin: 5px 0;
+        }
+        #instructions {
+            margin-top: 20px;
+            padding: 15px;
+            background: rgba(255,255,255,0.05);
+            border-radius: 10px;
+            font-size: 13px;
+            color: #aaa;
+        }
+        #instructions h3 {
+            margin-bottom: 10px;
+            color: #fff;
+        }
+        .key {
+            display: inline-block;
+            padding: 2px 8px;
+            background: rgba(255,255,255,0.2);
+            border-radius: 4px;
+            margin: 2px;
+            font-family: monospace;
+        }
+        #celebration {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 1000;
+            display: none;
+        }
+        .particle {
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+            animation: particle-fall 3s ease-out forwards;
+        }
+        @keyframes particle-fall {
+            0% {
+                transform: translateY(-100vh) rotate(0deg);
+                opacity: 1;
+            }
+            100% {
+                transform: translateY(100vh) rotate(720deg);
+                opacity: 0;
+            }
+        }
+        #success-message {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0,0,0,0.9);
+            padding: 40px 60px;
+            border-radius: 20px;
+            font-size: 48px;
+            font-weight: bold;
+            color: #38ef7d;
+            text-shadow: 0 0 30px #38ef7d;
+            z-index: 1001;
+            display: none;
+            animation: success-pop 0.5s ease-out;
+        }
+        @keyframes success-pop {
+            0% { transform: translate(-50%, -50%) scale(0); }
+            50% { transform: translate(-50%, -50%) scale(1.1); }
+            100% { transform: translate(-50%, -50%) scale(1); }
+        }
+    </style>
+</head>
+<body>
+    <h1>3D Rubik's Cube Solver</h1>
+
+    <div id="container">
+        <div id="cube-container">
+            <div id="scene"></div>
+        </div>
+
+        <div id="controls">
+            <div class="button-group">
+                <button id="scramble-btn">Scramble</button>
+                <button id="solve-btn">Solve</button>
+                <button id="reset-btn">Reset</button>
+            </div>
+
+            <div class="slider-group">
+                <label>Animation Speed: <span id="speed-value">Normal</span></label>
+                <input type="range" id="speed-slider" min="1" max="10" value="5">
+            </div>
+
+            <div id="solution-display"></div>
+
+            <div id="stats">
+                <div>Moves: <span id="move-count">0</span></div>
+                <div>Solve Time: <span id="solve-time">-</span></div>
+            </div>
+
+            <div id="instructions">
+                <h3>Keyboard Controls</h3>
+                <p>Press <span class="key">U</span> <span class="key">R</span> <span class="key">F</span> <span class="key">D</span> <span class="key">L</span> <span class="key">B</span> to turn faces</p>
+                <p>Hold <span class="key">Shift</span> for anticlockwise turn</p>
+                <p>Drag background to rotate view</p>
+            </div>
+        </div>
+    </div>
+
+    <div id="celebration"></div>
+    <div id="success-message">SOLVED!</div>
+
+    <script src="solver.js"></script>
+    <script>
+        // 3D Rubik's Cube Implementation
+        (function() {
+            "use strict";
+
+            // Cube state - 54 facelets in order: U, R, F, D, L, B
+            const SOLVED_STATE = 'UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB';
+
+            // Face colors for visualization
+            const COLORS = {
+                'U': '#ffffff', // White - Top
+                'R': '#b90000', // Red - Right
+                'F': '#009e60', // Green - Front
+                'D': '#ffd500', // Yellow - Bottom
+                'L': '#ff5900', // Orange - Left
+                'B': '#0051ba'  // Blue - Back
+            };
+
+            // Piece definitions - each piece has a position and which facelets it contains
+            // 26 pieces: 8 corners, 12 edges, 6 centers
+            const PIECES = [];
+
+            // Corner pieces (x, y, z each -1, 0, or 1, not all 0)
+            const CORNERS = [
+                { pos: [-1, 1, -1], stickers: ['U', 'L', 'B'], facelets: [0, 36, 45] },  // ULB
+                { pos: [1, 1, -1], stickers: ['U', 'B', 'R'], facelets: [2, 47, 9] },    // UBR
+                { pos: [-1, 1, 1], stickers: ['U', 'F', 'L'], facelets: [6, 18, 38] },   // UFL
+                { pos: [1, 1, 1], stickers: ['U', 'R', 'F'], facelets: [8, 11, 20] },    // URF
+                { pos: [-1, -1, -1], stickers: ['D', 'L', 'B'], facelets: [27, 44, 53] }, // DLB
+                { pos: [1, -1, -1], stickers: ['D', 'B', 'R'], facelets: [29, 50, 15] },  // DRB
+                { pos: [-1, -1, 1], stickers: ['D', 'F', 'L'], facelets: [30, 24, 42] },  // DFL
+                { pos: [1, -1, 1], stickers: ['D', 'R', 'F'], facelets: [32, 17, 26] }    // DFR
+            ];
+
+            // Edge pieces
+            const EDGES = [
+                { pos: [0, 1, -1], stickers: ['U', 'B'], facelets: [1, 46] },    // UB
+                { pos: [-1, 1, 0], stickers: ['U', 'L'], facelets: [3, 37] },    // UL
+                { pos: [1, 1, 0], stickers: ['U', 'R'], facelets: [7, 10] },     // UR
+                { pos: [0, 1, 1], stickers: ['U', 'F'], facelets: [5, 19] },     // UF
+                { pos: [0, -1, -1], stickers: ['D', 'B'], facelets: [28, 52] },  // DB
+                { pos: [-1, -1, 0], stickers: ['D', 'L'], facelets: [31, 43] },  // DL
+                { pos: [1, -1, 0], stickers: ['D', 'R'], facelets: [33, 34] },   // DR
+                { pos: [0, -1, 1], stickers: ['D', 'F'], facelets: [35, 27] },   // DF
+                { pos: [-1, 0, -1], stickers: ['L', 'B'], facelets: [39, 51] },  // LB
+                { pos: [-1, 0, 1], stickers: ['L', 'F'], facelets: [40, 21] },   // LF
+                { pos: [1, 0, 1], stickers: ['R', 'F'], facelets: [41, 22] },    // RF
+                { pos: [1, 0, -1], stickers: ['R', 'B'], facelets: [42, 48] }    // RB
+            ];
+
+            // Center pieces
+            const CENTERS = [
+                { pos: [0, 1, 0], sticker: 'U', facelet: 4 },   // U center
+                { pos: [1, 0, 0], sticker: 'R', facelet: 13 },  // R center
+                { pos: [0, 0, 1], sticker: 'F', facelet: 22 },  // F center
+                { pos: [0, -1, 0], sticker: 'D', facelet: 31 }, // D center
+                { pos: [-1, 0, 0], sticker: 'L', facelet: 40 }, // L center
+                { pos: [0, 0, -1], sticker: 'B', facelet: 49 }  // B center
+            ];
+
+            // Current cube state
+            let cubeState = SOLVED_STATE.split('');
+            let isAnimating = false;
+            let animationSpeed = 200; // ms per turn
+            let rotationX = -30;
+            let rotationY = -45;
+            let isDragging = false;
+            let lastMouseX, lastMouseY;
+            let currentSolution = [];
+            let currentMoveIndex = 0;
+            let isSolving = false;
+
+            // Build piece list
+            const ALL_PIECES = [...CORNERS, ...EDGES, ...CENTERS];
+
+            // DOM elements
+            const scene = document.getElementById('scene');
+            const solutionDisplay = document.getElementById('solution-display');
+            const moveCountEl = document.getElementById('move-count');
+            const solveTimeEl = document.getElementById('solve-time');
+            const speedSlider = document.getElementById('speed-slider');
+            const speedValue = document.getElementById('speed-value');
+            const celebration = document.getElementById('celebration');
+            const successMessage = document.getElementById('success-message');
+
+            // Create 3D cube
+            function createCube() {
+                scene.innerHTML = '';
+
+                ALL_PIECES.forEach((piece, index) => {
+                    const pieceEl = document.createElement('div');
+                    pieceEl.className = 'piece';
+                    pieceEl.dataset.index = index;
+
+                    // Position the piece
+                    const [x, y, z] = piece.pos;
+                    const size = 50;
+                    const spacing = 52;
+                    pieceEl.style.transform = `translate3d(${x * spacing}px, ${-y * spacing}px, ${z * spacing}px)`;
+                    pieceEl.style.position = 'absolute';
+                    pieceEl.style.width = `${size}px`;
+                    pieceEl.style.height = `${size}px`;
+                    pieceEl.style.transformStyle = 'preserve-3d';
+
+                    // Create faces for the piece
+                    createPieceFaces(pieceEl, piece);
+
+                    scene.appendChild(pieceEl);
+                });
+            }
+
+            function createPieceFaces(pieceEl, piece) {
+                const size = 50;
+                const stickerSize = 36;
+                const offset = (size - stickerSize) / 2;
+
+                const stickers = piece.stickers || [piece.sticker];
+                const facelets = piece.facelets || [piece.facelet];
+
+                stickers.forEach((sticker, i) => {
+                    const facelet = facelets[i];
+                    const faceEl = document.createElement('div');
+                    faceEl.className = 'piece-face';
+
+                    // Position based on which face this is
+                    const facePos = {
+                        'U': { transform: `rotateX(90deg) translateZ(${size/2}px)` },
+                        'D': { transform: `rotateX(-90deg) translateZ(${size/2}px)` },
+                        'F': { transform: `rotateY(0deg) translateZ(${size/2}px)` },
+                        'B': { transform: `rotateY(180deg) translateZ(${size/2}px)` },
+                        'L': { transform: `rotateY(-90deg) translateZ(${size/2}px)` },
+                        'R': { transform: `rotateY(90deg) translateZ(${size/2}px)` }
+                    }[sticker];
+
+                    faceEl.style.cssText = `
+                        position: absolute;
+                        width: ${size}px;
+                        height: ${size}px;
+                        ${facePos.transform}
+                        transform-origin: center;
+                    `;
+
+                    // Plastic body
+                    faceEl.innerHTML = `
+                        <div style="
+                            position: absolute;
+                            width: 100%;
+                            height: 100%;
+                            background: linear-gradient(135deg, #2a2a2a, #1a1a1a);
+                            border-radius: 8px;
+                            box-shadow: inset 0 0 10px rgba(0,0,0,0.5);
+                        ">
+                            <div style="
+                                position: absolute;
+                                top: ${offset}px;
+                                left: ${offset}px;
+                                width: ${stickerSize}px;
+                                height: ${stickerSize}px;
+                                background: ${COLORS[sticker]};
+                                border-radius: 6px;
+                                box-shadow: 
+                                    inset 0 0 8px rgba(255,255,255,0.3),
+                                    inset 0 0 20px rgba(0,0,0,0.2),
+                                    0 2px 4px rgba(0,0,0,0.3);
+                                transition: background-color 0.2s;
+                            "></div>
+                        </div>
+                    `;
+
+                    pieceEl.appendChild(faceEl);
+                });
+            }
+
+            // Update piece colors based on current state
+            function updatePieceColors() {
+                const pieceEls = document.querySelectorAll('.piece');
+                pieceEls.forEach((pieceEl) => {
+                    const index = parseInt(pieceEl.dataset.index);
+                    const piece = ALL_PIECES[index];
+                    const stickers = piece.stickers || [piece.sticker];
+                    const facelets = piece.facelets || [piece.facelet];
+
+                    const faceEls = pieceEl.querySelectorAll('.piece-face');
+                    faceEls.forEach((faceEl, i) => {
+                        const faceletEl = faceEl.querySelector('div:last-child');
+                        if (faceletEl) {
+                            const facelet = facelets[i];
+                            const color = cubeState[facelet];
+                            faceletEl.style.backgroundColor = COLORS[color];
+                        }
+                    });
+                });
+            }
+
+            // Apply a move to the cube state
+            function applyMoveToState(move) {
+                const face = move[0];
+                const type = move.length > 1 ? move[1] : '';
+                let dir = 1;
+                if (type === "'") dir = -1;
+                else if (type === "2") dir = 2;
+
+                const s = cubeState.slice();
+                const newS = s.slice();
+
+                // Facelet indices
+                if (face === 'U') {
+                    const u = [0,1,2,3,4,5,6,7,8];
+                    const f = [18,19,20], r = [9,10,11], b = [45,46,47], l = [36,37,38];
+
+                    if (dir === 1) {
+                        [newS[u[0]],newS[u[1]],newS[u[2]],newS[u[3]],newS[u[5]],newS[u[6]],newS[u[7]],newS[u[8]]] =
+                        [s[u[6]],s[u[3]],s[u[0]],s[u[7]],s[u[1]],s[u[2]],s[u[5]],s[u[8]]];
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[r[0]],newS[r[1]],newS[r[2]],newS[b[0]],newS[b[1]],newS[b[2]],newS[l[0]],newS[l[1]],newS[l[2]]] =
+                        [s[l[0]],s[l[1]],s[l[2]],s[f[0]],s[f[1]],s[f[2]],s[r[0]],s[r[1]],s[r[2]],s[b[0]],s[b[1]],s[b[2]]];
+                    } else if (dir === -1) {
+                        [newS[u[0]],newS[u[1]],newS[u[2]],newS[u[3]],newS[u[5]],newS[u[6]],newS[u[7]],newS[u[8]]] =
+                        [s[u[2]],s[u[5]],s[u[8]],s[u[1]],s[u[7]],s[u[6]],s[u[3]],s[u[0]]];
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[r[0]],newS[r[1]],newS[r[2]],newS[b[0]],newS[b[1]],newS[b[2]],newS[l[0]],newS[l[1]],newS[l[2]]] =
+                        [s[r[0]],s[r[1]],s[r[2]],s[b[0]],s[b[1]],s[b[2]],s[l[0]],s[l[1]],s[l[2]],s[f[0]],s[f[1]],s[f[2]]];
+                    } else {
+                        [newS[u[0]],newS[u[1]],newS[u[2]],newS[u[3]],newS[u[5]],newS[u[6]],newS[u[7]],newS[u[8]]] =
+                        [s[u[8]],s[u[7]],s[u[6]],s[u[5]],s[u[3]],s[u[2]],s[u[1]],s[u[0]]];
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[r[0]],newS[r[1]],newS[r[2]],newS[b[0]],newS[b[1]],newS[b[2]],newS[l[0]],newS[l[1]],newS[l[2]]] =
+                        [s[b[0]],s[b[1]],s[b[2]],s[l[0]],s[l[1]],s[l[2]],s[f[0]],s[f[1]],s[f[2]],s[r[0]],s[r[1]],s[r[2]]];
+                    }
+                } else if (face === 'R') {
+                    const r = [9,10,11,12,13,14,15,16,17];
+                    const f = [2,5,8], u = [6,7,8], b = [47,44,41], d = [29,32,35];
+
+                    if (dir === 1) {
+                        [newS[r[0]],newS[r[1]],newS[r[2]],newS[r[3]],newS[r[5]],newS[r[6]],newS[r[7]],newS[r[8]]] =
+                        [s[r[6]],s[r[3]],s[r[0]],s[r[7]],s[r[1]],s[r[2]],s[r[5]],s[r[8]]];
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[u[0]],newS[u[1]],newS[u[2]],newS[d[0]],newS[d[1]],newS[d[2]],newS[b[0]],newS[b[1]],newS[b[2]]] =
+                        [s[b[2]],s[b[1]],s[b[0]],s[f[0]],s[f[1]],s[f[2]],s[u[0]],s[u[1]],s[u[2]],s[d[0]],s[d[1]],s[d[2]]];
+                    } else if (dir === -1) {
+                        [newS[r[0]],newS[r[1]],newS[r[2]],newS[r[3]],newS[r[5]],newS[r[6]],newS[r[7]],newS[r[8]]] =
+                        [s[r[2]],s[r[5]],s[r[8]],s[r[1]],s[r[7]],s[r[6]],s[r[3]],s[r[0]]];
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[u[0]],newS[u[1]],newS[u[2]],newS[d[0]],newS[d[1]],newS[d[2]],newS[b[0]],newS[b[1]],newS[b[2]]] =
+                        [s[u[0]],s[u[1]],s[u[2]],s[d[0]],s[d[1]],s[d[2]],s[b[2]],s[b[1]],s[b[0]],s[f[0]],s[f[1]],s[f[2]]];
+                    } else {
+                        [newS[r[0]],newS[r[1]],newS[r[2]],newS[r[3]],newS[r[5]],newS[r[6]],newS[r[7]],newS[r[8]]] =
+                        [s[r[8]],s[r[7]],s[r[6]],s[r[5]],s[r[3]],s[r[2]],s[r[1]],s[r[0]]];
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[u[0]],newS[u[1]],newS[u[2]],newS[d[0]],newS[d[1]],newS[d[2]],newS[b[0]],newS[b[1]],newS[b[2]]] =
+                        [s[d[0]],s[d[1]],s[d[2]],s[b[2]],s[b[1]],s[b[0]],s[f[0]],s[f[1]],s[f[2]],s[u[0]],s[u[1]],s[u[2]]];
+                    }
+                } else if (face === 'F') {
+                    const f = [18,19,20,21,22,23,24,25,26];
+                    const u = [20,23,26], r = [17,14,11], d = [27,28,29], l = [38,35,32];
+
+                    if (dir === 1) {
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[f[3]],newS[f[5]],newS[f[6]],newS[f[7]],newS[f[8]]] =
+                        [s[f[6]],s[f[3]],s[f[0]],s[f[7]],s[f[1]],s[f[2]],s[f[5]],s[f[8]]];
+                        [newS[u[0]],newS[u[1]],newS[u[2]],newS[r[0]],newS[r[1]],newS[r[2]],newS[d[0]],newS[d[1]],newS[d[2]],newS[l[0]],newS[l[1]],newS[l[2]]] =
+                        [s[l[2]],s[l[1]],s[l[0]],s[u[0]],s[u[1]],s[u[2]],s[r[0]],s[r[1]],s[r[2]],s[d[0]],s[d[1]],s[d[2]]];
+                    } else if (dir === -1) {
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[f[3]],newS[f[5]],newS[f[6]],newS[f[7]],newS[f[8]]] =
+                        [s[f[2]],s[f[5]],s[f[8]],s[f[1]],s[f[7]],s[f[6]],s[f[3]],s[f[0]]];
+                        [newS[u[0]],newS[u[1]],newS[u[2]],newS[r[0]],newS[r[1]],newS[r[2]],newS[d[0]],newS[d[1]],newS[d[2]],newS[l[0]],newS[l[1]],newS[l[2]]] =
+                        [s[r[0]],s[r[1]],s[r[2]],s[d[0]],s[d[1]],s[d[2]],s[l[2]],s[l[1]],s[l[0]],s[u[0]],s[u[1]],s[u[2]]];
+                    } else {
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[f[3]],newS[f[5]],newS[f[6]],newS[f[7]],newS[f[8]]] =
+                        [s[f[8]],s[f[7]],s[f[6]],s[f[5]],s[f[3]],s[f[2]],s[f[1]],s[f[0]]];
+                        [newS[u[0]],newS[u[1]],newS[u[2]],newS[r[0]],newS[r[1]],newS[r[2]],newS[d[0]],newS[d[1]],newS[d[2]],newS[l[0]],newS[l[1]],newS[l[2]]] =
+                        [s[d[2]],s[d[1]],s[d[0]],s[l[0]],s[l[1]],s[l[2]],s[u[0]],s[u[1]],s[u[2]],s[r[0]],s[r[1]],s[r[2]]];
+                    }
+                } else if (face === 'D') {
+                    const d = [27,28,29,30,31,32,33,34,35];
+                    const f = [27,28,29], r = [35,34,33], b = [53,52,51], l = [44,43,42];
+
+                    if (dir === 1) {
+                        [newS[d[0]],newS[d[1]],newS[d[2]],newS[d[3]],newS[d[5]],newS[d[6]],newS[d[7]],newS[d[8]]] =
+                        [s[d[6]],s[d[3]],s[d[0]],s[d[7]],s[d[1]],s[d[2]],s[d[5]],s[d[8]]];
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[r[0]],newS[r[1]],newS[r[2]],newS[b[0]],newS[b[1]],newS[b[2]],newS[l[0]],newS[l[1]],newS[l[2]]] =
+                        [s[r[2]],s[r[1]],s[r[0]],s[b[2]],s[b[1]],s[b[0]],s[l[2]],s[l[1]],s[l[0]],s[f[2]],s[f[1]],s[f[0]]];
+                    } else if (dir === -1) {
+                        [newS[d[0]],newS[d[1]],newS[d[2]],newS[d[3]],newS[d[5]],newS[d[6]],newS[d[7]],newS[d[8]]] =
+                        [s[d[2]],s[d[5]],s[d[8]],s[d[1]],s[d[7]],s[d[6]],s[d[3]],s[d[0]]];
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[r[0]],newS[r[1]],newS[r[2]],newS[b[0]],newS[b[1]],newS[b[2]],newS[l[0]],newS[l[1]],newS[l[2]]] =
+                        [s[l[2]],s[l[1]],s[l[0]],s[f[2]],s[f[1]],s[f[0]],s[r[2]],s[r[1]],s[r[0]],s[b[2]],s[b[1]],s[b[0]]];
+                    } else {
+                        [newS[d[0]],newS[d[1]],newS[d[2]],newS[d[3]],newS[d[5]],newS[d[6]],newS[d[7]],newS[d[8]]] =
+                        [s[d[8]],s[d[7]],s[d[6]],s[d[5]],s[d[3]],s[d[2]],s[d[1]],s[d[0]]];
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[r[0]],newS[r[1]],newS[r[2]],newS[b[0]],newS[b[1]],newS[b[2]],newS[l[0]],newS[l[1]],newS[l[2]]] =
+                        [s[b[2]],s[b[1]],s[b[0]],s[l[2]],s[l[1]],s[l[0]],s[f[2]],s[f[1]],s[f[0]],s[r[2]],s[r[1]],s[r[0]]];
+                    }
+                } else if (face === 'L') {
+                    const l = [36,37,38,39,40,41,42,43,44];
+                    const f = [18,21,24], u = [0,3,6], b = [50,53,47], d = [30,33,36];
+
+                    if (dir === 1) {
+                        [newS[l[0]],newS[l[1]],newS[l[2]],newS[l[3]],newS[l[5]],newS[l[6]],newS[l[7]],newS[l[8]]] =
+                        [s[l[6]],s[l[3]],s[l[0]],s[l[7]],s[l[1]],s[l[2]],s[l[5]],s[l[8]]];
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[u[0]],newS[u[1]],newS[u[2]],newS[d[0]],newS[d[1]],newS[d[2]],newS[b[0]],newS[b[1]],newS[b[2]]] =
+                        [s[u[0]],s[u[1]],s[u[2]],s[d[0]],s[d[1]],s[d[2]],s[b[0]],s[b[1]],s[b[2]],s[f[0]],s[f[1]],s[f[2]]];
+                    } else if (dir === -1) {
+                        [newS[l[0]],newS[l[1]],newS[l[2]],newS[l[3]],newS[l[5]],newS[l[6]],newS[l[7]],newS[l[8]]] =
+                        [s[l[2]],s[l[5]],s[l[8]],s[l[1]],s[l[7]],s[l[6]],s[l[3]],s[l[0]]];
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[u[0]],newS[u[1]],newS[u[2]],newS[d[0]],newS[d[1]],newS[d[2]],newS[b[0]],newS[b[1]],newS[b[2]]] =
+                        [s[d[0]],s[d[1]],s[d[2]],s[b[0]],s[b[1]],s[b[2]],s[u[0]],s[u[1]],s[u[2]],s[f[0]],s[f[1]],s[f[2]]];
+                    } else {
+                        [newS[l[0]],newS[l[1]],newS[l[2]],newS[l[3]],newS[l[5]],newS[l[6]],newS[l[7]],newS[l[8]]] =
+                        [s[l[8]],s[l[7]],s[l[6]],s[l[5]],s[l[3]],s[l[2]],s[l[1]],s[l[0]]];
+                        [newS[f[0]],newS[f[1]],newS[f[2]],newS[u[0]],newS[u[1]],newS[u[2]],newS[d[0]],newS[d[1]],newS[d[2]],newS[b[0]],newS[b[1]],newS[b[2]]] =
+                        [s[b[0]],s[b[1]],s[b[2]],s[f[0]],s[f[1]],s[f[2]],s[u[0]],s[u[1]],s[u[2]],s[d[0]],s[d[1]],s[d[2]]];
+                    }
+                } else if (face === 'B') {
+                    const b = [45,46,47,48,49,50,51,52,53];
+                    const u = [8,5,2], r = [15,18,21], d = [35,38,41], l = [39,42,45];
+
+                    if (dir === 1) {
+                        [newS[b[0]],newS[b[1]],newS[b[2]],newS[b[3]],newS[b[5]],newS[b[6]],newS[b[7]],newS[b[8]]] =
+                        [s[b[6]],s[b[3]],s[b[0]],s[b[7]],s[b[1]],s[b[2]],s[b[5]],s[b[8]]];
+                        [newS[u[0]],newS[u[1]],newS[u[2]],newS[r[0]],newS[r[1]],newS[r[2]],newS[d[0]],newS[d[1]],newS[d[2]],newS[l[0]],newS[l[1]],newS[l[2]]] =
+                        [s[r[2]],s[r[1]],s[r[0]],s[d[2]],s[d[1]],s[d[0]],s[l[2]],s[l[1]],s[l[0]],s[u[2]],s[u[1]],s[u[0]]];
+                    } else if (dir === -1) {
+                        [newS[b[0]],newS[b[1]],newS[b[2]],newS[b[3]],newS[b[5]],newS[b[6]],newS[b[7]],newS[b[8]]] =
+                        [s[b[2]],s[b[5]],s[b[8]],s[b[1]],s[b[7]],s[b[6]],s[b[3]],s[b[0]]];
+                        [newS[u[0]],newS[u[1]],newS[u[2]],newS[r[0]],newS[r[1]],newS[r[2]],newS[d[0]],newS[d[1]],newS[d[2]],newS[l[0]],newS[l[1]],newS[l[2]]] =
+                        [s[l[2]],s[l[1]],s[l[0]],s[u[2]],s[u[1]],s[u[0]],s[r[2]],s[r[1]],s[r[0]],s[d[2]],s[d[1]],s[d[0]]];
+                    } else {
+                        [newS[b[0]],newS[b[1]],newS[b[2]],newS[b[3]],newS[b[5]],newS[b[6]],newS[b[7]],newS[b[8]]] =
+                        [s[b[8]],s[b[7]],s[b[6]],s[b[5]],s[b[3]],s[b[2]],s[b[1]],s[b[0]]];
+                        [newS[u[0]],newS[u[1]],newS[u[2]],newS[r[0]],newS[r[1]],newS[r[2]],newS[d[0]],newS[d[1]],newS[d[2]],newS[l[0]],newS[l[1]],newS[l[2]]] =
+                        [s[d[2]],s[d[1]],s[d[0]],s[u[2]],s[u[1]],s[u[0]],s[l[2]],s[l[1]],s[l[0]],s[r[2]],s[r[1]],s[r[0]]];
+                    }
+                }
+
+                cubeState = newS;
+                updatePieceColors();
+            }
+
+            // Animate a face turn
+            function animateMove(move, callback) {
+                if (isAnimating) return;
+                isAnimating = true;
+
+                const face = move[0];
+                const type = move.length > 1 ? move[1] : '';
+                let dir = 1;
+                if (type === "'") dir = -1;
+                else if (type === "2") dir = 2;
+
+                const angle = 90 * dir;
+
+                // Get pieces in the layer
+                const layerPieces = getLayerPieces(face);
+
+                // Create animation group
+                const animGroup = document.createElement('div');
+                animGroup.style.position = 'absolute';
+                animGroup.style.width = '100%';
+                animGroup.style.height = '100%';
+                animGroup.style.transformStyle = 'preserve-3d';
+
+                // Move pieces to animation group
+                layerPieces.forEach(index => {
+                    const pieceEl = document.querySelector(`.piece[data-index="${index}"]`);
+                    if (pieceEl) {
+                        const clone = pieceEl.cloneNode(true);
+                        clone.style.transition = `transform ${animationSpeed}ms ease-in-out`;
+                        animGroup.appendChild(clone);
+                        pieceEl.style.visibility = 'hidden';
+                    }
+                });
+
+                scene.appendChild(animGroup);
+
+                // Trigger reflow
+                animGroup.offsetHeight;
+
+                // Apply rotation
+                let rotAxis, rotAngle = angle;
+                if (face === 'U') { rotAxis = 'z'; rotAngle = -angle; }
+                else if (face === 'D') { rotAxis = 'z'; rotAngle = angle; }
+                else if (face === 'F') { rotAxis = 'z'; }
+                else if (face === 'B') { rotAxis = 'z'; rotAngle = -angle; }
+                else if (face === 'L') { rotAxis = 'x'; rotAngle = -angle; }
+                else if (face === 'R') { rotAxis = 'x'; rotAngle = angle; }
+
+                animGroup.style.transform = `rotate${rotAxis.toUpperCase()}(${rotAngle}deg)`;
+
+                // Wait for animation
+                setTimeout(() => {
+                    // Apply the move to state
+                    applyMoveToState(move);
+
+                    // Clean up
+                    layerPieces.forEach(index => {
+                        const pieceEl = document.querySelector(`.piece[data-index="${index}"]`);
+                        if (pieceEl) pieceEl.style.visibility = 'visible';
+                    });
+                    animGroup.remove();
+
+                    isAnimating = false;
+                    if (callback) callback();
+                }, animationSpeed);
+            }
+
+            function getLayerPieces(face) {
+                const indices = [];
+                ALL_PIECES.forEach((piece, index) => {
+                    const [x, y, z] = piece.pos;
+                    if (face === 'U' && y === 1) indices.push(index);
+                    else if (face === 'D' && y === -1) indices.push(index);
+                    else if (face === 'F' && z === 1) indices.push(index);
+                    else if (face === 'B' && z === -1) indices.push(index);
+                    else if (face === 'L' && x === -1) indices.push(index);
+                    else if (face === 'R' && x === 1) indices.push(index);
+                });
+                return indices;
+            }
+
+            // Scramble the cube
+            function scramble() {
+                const moves = ['U','U\'','U2','R','R\'','R2','F','F\'','F2','D','D\'','D2','L','L\'','L2','B','B\'','B2'];
+                const scrambleMoves = [];
+                for (let i = 0; i < 25; i++) {
+                    scrambleMoves.push(moves[Math.floor(Math.random() * moves.length)]);
+                }
+
+                // Apply without animation
+                scrambleMoves.forEach(move => applyMoveToState(move));
+
+                // Show scramble moves
+                currentSolution = scrambleMoves;
+                currentMoveIndex = 0;
+                updateSolutionDisplay();
+            }
+
+            // Solve the cube
+            async function solve() {
+                if (isSolving) return;
+                isSolving = true;
+
+                const startTime = performance.now();
+                const cubeText = cubeState.join('');
+
+                // Call the solver
+                const solution = typeof solveCube === 'function' ? solveCube(cubeText) : '';
+                const solveTime = performance.now() - startTime;
+
+                solveTimeEl.textContent = `${solveTime.toFixed(2)}ms`;
+
+                if (solution) {
+                    currentSolution = solution.split(' ').filter(m => m);
+                    currentMoveIndex = 0;
+                    updateSolutionDisplay();
+
+                    if (currentSolution.length > 0) {
+                        await animateSolution();
+                    }
+                }
+
+                isSolving = false;
+            }
+
+            async function animateSolution() {
+                for (let i = currentMoveIndex; i < currentSolution.length; i++) {
+                    currentMoveIndex = i;
+                    updateSolutionDisplay();
+
+                    await new Promise(resolve => {
+                        animateMove(currentSolution[i], resolve);
+                    });
+
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                }
+
+                // Check if solved and celebrate
+                if (isSolved()) {
+                    celebrate();
+                }
+            }
+
+            // Reset the cube
+            function reset() {
+                cubeState = SOLVED_STATE.split('');
+                currentSolution = [];
+                currentMoveIndex = 0;
+                updateSolutionDisplay();
+                moveCountEl.textContent = '0';
+                solveTimeEl.textContent = '-';
+                updatePieceColors();
+            }
+
+            // Check if cube is solved
+            function isSolved() {
+                return cubeState.join('') === SOLVED_STATE;
+            }
+
+            // Update solution display
+            function updateSolutionDisplay() {
+                if (currentSolution.length === 0) {
+                    solutionDisplay.innerHTML = '';
+                    moveCountEl.textContent = '0';
+                    return;
+                }
+
+                let html = '';
+                currentSolution.forEach((move, i) => {
+                    let className = 'solution-move';
+                    if (i === currentMoveIndex && isSolving) className += ' current';
+                    if (i < currentMoveIndex) className += ' done';
+                    html += `<span class="${className}">${move}</span>`;
+                });
+                solutionDisplay.innerHTML = html;
+                moveCountEl.textContent = currentSolution.length;
+            }
+
+            // Celebration effect
+            function celebrate() {
+                celebration.style.display = 'block';
+                successMessage.style.display = 'block';
+
+                // Create particles
+                const colors = ['#ff0000', '#00ff00', '#0000ff', '#ffff00', '#ff00ff', '#00ffff'];
+                for (let i = 0; i < 100; i++) {
+                    const particle = document.createElement('div');
+                    particle.className = 'particle';
+                    particle.style.left = Math.random() * 100 + '%';
+                    particle.style.background = colors[Math.floor(Math.random() * colors.length)];
+                    particle.style.width = (5 + Math.random() * 10) + 'px';
+                    particle.style.height = particle.style.width;
+                    particle.style.animationDelay = Math.random() * 0.5 + 's';
+                    celebration.appendChild(particle);
+                }
+
+                // Hide after 3 seconds
+                setTimeout(() => {
+                    celebration.style.display = 'none';
+                    successMessage.style.display = 'none';
+                    celebration.innerHTML = '';
+                }, 3000);
+            }
+
+            // Mouse/touch handling for orbit
+            function initOrbit() {
+                const container = document.getElementById('cube-container');
+
+                container.addEventListener('mousedown', (e) => {
+                    if (e.target.closest('#controls')) return;
+                    isDragging = true;
+                    lastMouseX = e.clientX;
+                    lastMouseY = e.clientY;
+                });
+
+                document.addEventListener('mousemove', (e) => {
+                    if (!isDragging) return;
+                    const deltaX = e.clientX - lastMouseX;
+                    const deltaY = e.clientY - lastMouseY;
+                    rotationY += deltaX * 0.5;
+                    rotationX += deltaY * 0.5;
+                    rotationX = Math.max(-90, Math.min(90, rotationX));
+                    lastMouseX = e.clientX;
+                    lastMouseY = e.clientY;
+                    updateSceneRotation();
+                });
+
+                document.addEventListener('mouseup', () => {
+                    isDragging = false;
+                });
+
+                // Touch support
+                container.addEventListener('touchstart', (e) => {
+                    if (e.target.closest('#controls')) return;
+                    isDragging = true;
+                    lastMouseX = e.touches[0].clientX;
+                    lastMouseY = e.touches[0].clientY;
+                });
+
+                document.addEventListener('touchmove', (e) => {
+                    if (!isDragging) return;
+                    const deltaX = e.touches[0].clientX - lastMouseX;
+                    const deltaY = e.touches[0].clientY - lastMouseY;
+                    rotationY += deltaX * 0.5;
+                    rotationX += deltaY * 0.5;
+                    rotationX = Math.max(-90, Math.min(90, rotationX));
+                    lastMouseX = e.touches[0].clientX;
+                    lastMouseY = e.touches[0].clientY;
+                    updateSceneRotation();
+                });
+
+                document.addEventListener('touchend', () => {
+                    isDragging = false;
+                });
+            }
+
+            function updateSceneRotation() {
+                scene.style.transform = `rotateX(${rotationX}deg) rotateY(${rotationY}deg)`;
+            }
+
+            // Keyboard handling
+            function initKeyboard() {
+                document.addEventListener('keydown', (e) => {
+                    if (e.target.closest('#controls')) return;
+
+                    const key = e.key.toUpperCase();
+                    if (['U','R','F','D','L','B'].includes(key)) {
+                        e.preventDefault();
+                        const move = key + (e.shiftKey ? "'" : '');
+                        applyMove(move);
+                    }
+                });
+            }
+
+            function applyMove(move) {
+                if (isAnimating || isSolving) return;
+                applyMoveToState(move);
+                currentSolution = [move];
+                currentMoveIndex = 0;
+                updateSolutionDisplay();
+            }
+
+            // Speed slider
+            speedSlider.addEventListener('input', (e) => {
+                const val = parseInt(e.target.value);
+                animationSpeed = 250 - (val - 1) * 25;
+                const labels = ['Slow', 'Slower', 'Slow-Med', 'Medium', 'Normal', 'Fast-Med', 'Fast', 'Faster', 'Very Fast', 'Super Fast'];
+                speedValue.textContent = labels[val - 1] || 'Normal';
+            });
+
+            // Button handlers
+            document.getElementById('scramble-btn').addEventListener('click', scramble);
+            document.getElementById('solve-btn').addEventListener('click', solve);
+            document.getElementById('reset-btn').addEventListener('click', reset);
+
+            // Initialize
+            createCube();
+            initOrbit();
+            initKeyboard();
+            updateSceneRotation();
+
+            // Expose API
+            window.cube = {
+                facelets() {
+                    return cubeState.join('');
+                },
+                apply(moves) {
+                    const moveList = typeof moves === 'string' ? moves.split(' ') : moves;
+                    moveList.forEach(move => {
+                        if (move) applyMoveToState(move);
+                    });
+                },
+                reset() {
+                    reset();
+                }
+            };
+
+        })();
+    </script>
+</body>
+</html>

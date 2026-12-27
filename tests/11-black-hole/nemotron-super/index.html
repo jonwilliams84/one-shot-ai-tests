@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Real-time Black Hole</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas#canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; }
+  #panel {
+    position: absolute; top: 14px; left: 14px; color: #fff;
+    font-family: 'Courier New', Courier, monospace; font-size: 13px;
+    background: rgba(0,0,0,0.5); padding: 12px 14px; border-radius: 10px;
+    pointer-events: none; user-select: none; line-height: 1.6;
+    border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(4px);
+  }
+  .row { margin: 2px 0; }
+  .val { color: #7fd; }
+  .hint { opacity: 0.8; font-size: 0.9em; margin-top: 8px; }
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<div id="panel">
+  <div class="row">Distance <span class="val" id="dist">--</span> M</div>
+  <div class="row">FPS <span class="val" id="fps">--</span></div>
+  <div class="row" id="probe" style="display:none">Probe  \u03c4 <span class="val" id="ptau">--</span> &nbsp; t\u221e <span class="val" id="ptime">--</span></div>
+  <div class="hint">[D] disc &nbsp; [G] light-ray grid &nbsp; [P] drop probe</div>
+  <div class="hint">drag to orbit &nbsp; wheel to zoom</div>
+</div>
+<script type="module">
+"use strict";
+
+/* ================= small 3D / math helpers ================= */
+function v3(x,y,z){return{x:x,y:y,z:z};}
+function add(a,b){return v3(a.x+b.x,a.y+b.y,a.z+b.z);}
+function add3(a,b,c){return v3(a.x+b.x+c.x,a.y+b.y+c.y,a.z+b.z+c.z);}
+function sub(a,b){return v3(a.x-b.x,a.y-b.y,a.z-b.z);}
+function mul(a,s){return v3(a.x*s,a.y*s,a.z*s);}
+function dot(a,b){return a.x*b.x+a.y*b.y+a.z*b.z;}
+function cross(a,b){return v3(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x);}
+function len(a){return Math.sqrt(dot(a,a));}
+function norm(a){const l=len(a); return l===0? v3(0,0,0): v3(a.x/l,a.y/l,a.z/l);}
+
+const DEG = Math.PI/180;
+const BC = 3*Math.sqrt(3); // critical impact parameter, M=1
+
+/* ================= exact physics for the test hook ================= */
+/* Proper time of a particle dropped from rest at r0, down to the horizon.
+   Radial timelike geodesic: (dr/dtau)^2 = 2(1/r - 1/r0).
+   Analytic integral with r = r0 cos^2(chi). */
+function holeFall(r0){
+  if(!(r0 > 2)) return 0;
+  const chi = Math.acos(Math.min(1, Math.sqrt(2/r0)));
+  return Math.sqrt(2)*Math.pow(r0,1.5)*(0.5*chi + 0.25*Math.sin(2*chi));
+}
+
+/* Circular orbit at radius r (timelike, r > 3).
+   Coordinate angular velocity Omega = sqrt(1/r^3)  ->  period = 2*pi*r^(3/2).
+   d tau / d t = sqrt(1 - 3/r). */
+function holeOrbit(r){
+  const period = 2*Math.PI*Math.pow(r,1.5);
+  const clock = r > 3 ? Math.sqrt(1 - 3/r) : 0;
+  return {period, clock};
+}
+
+/* Total deflection angle of a far-away ray with impact parameter b.
+   Orbit equation: (du/dpsi)^2 = 1/b^2 - u^2 + 2 u^3,  d^2u/dpsi^2 = 3u^2 - u.
+   Integrate from infinity to periapsis (du/dpsi = 0); alpha = 2*psi_peri - pi.
+   Return null if the ray is captured (b <= 3*sqrt(3)). */
+function holeDeflection(b){
+  if(!(b > 0)) return null;
+  if(b < BC*0.995) return null; // well inside the capture cross section
+  const uStart = 1e-5;
+  let u = uStart;
+  let w = Math.sqrt(Math.max(0, 1/(b*b) - u*u + 2*u*u*u)); // incoming: u grows with psi
+  let psi = 0, wPrev = w;
+  const dpsi = 1e-4;
+  for(let i = 0; i < 300000; i++){
+    const d = dpsi;
+    const k1u = w, k1w = 3*u*u - u;
+    const u2 = u + 0.5*d*k1u, w2 = w + 0.5*d*k1w;
+    const k2u = w2, k2w = 3*u2*u2 - u2;
+    const u3 = u + 0.5*d*k2u, w3 = w + 0.5*d*k2w;
+    const k3u = w3, k3w = 3*u3*u3 - u3;
+    const u4 = u + d*k3u, w4 = w + d*k3w;
+    const k4u = w4, k4w = 3*u4*u4 - u4;
+    const psiOld = psi;
+    u += (d/6)*(k1u + 2*k2u + 2*k3u + k4u);
+    w += (d/6)*(k1w + 2*k2w + 2*k3w + k4w);
+    psi += d;
+    if(!isFinite(u) || !isFinite(w)) return null;
+    if(1/u < 2.0) return null; // fell through the horizon
+    if(wPrev >= 0 && w < 0){   // periapsis: du/dpsi changed sign
+      const frac = wPrev/(wPrev - w);
+      const psiPeri = psiOld + d*frac;
+      return 2*psiPeri - Math.PI;
+    }
+    wPrev = w;
+  }
+  return null; // at/below critical: captured
+}
+
+/* ================= WebGL ================= */
+const canvas = document.getElementById('canvas');
+const gl = canvas.getContext('webgl2', {alpha: false});
+if(!gl){
+  document.body.innerHTML = '<div style="color:white;font-family:sans-serif;padding:2em">WebGL2 not available</div>';
+  throw new Error('WebGL2 not available');
+}
+
+const vsMain = `#version 300 es
+precision highp float;
+in vec2 aPos;
+out vec2 vUV;
+void main(){
+  vUV = aPos*0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}`;
+
+const fsMain = `#version 300 es
+precision highp float;
+in vec2 vUV;
+out vec4 fColor;
+uniform vec3 uCam, uFwd, uRight, uUp;
+uniform float uTanHalfFov, uAspect, uTime, uDiscOn;
+
+float hash3(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453123);}
+
+float noise3(vec3 p){
+  vec3 i = floor(p), f = fract(p);
+  f = f*f*(3.0-2.0*f);
+  float n000 = hash3(i);
+  float n100 = hash3(i+vec3(1.0,0.0,0.0));
+  float n010 = hash3(i+vec3(0.0,1.0,0.0));
+  float n110 = hash3(i+vec3(1.0,1.0,0.0));
+  float n001 = hash3(i+vec3(0.0,0.0,1.0));
+  float n101 = hash3(i+vec3(1.0,0.0,1.0));
+  float n011 = hash3(i+vec3(0.0,1.0,1.0));
+  float n111 = hash3(i+vec3(1.0,1.0,1.0));
+  return mix(mix(mix(n000,n100,f.x), mix(n010,n110,f.x), f.y),
+             mix(mix(n001,n101,f.x), mix(n011,n111,f.x), f.y), f.z);
+}
+
+vec3 sky(vec3 d){
+  vec3 gn = normalize(vec3(0.35,0.9,-0.2));
+  vec3 gc = normalize(vec3(0.55,0.15,0.85));
+  vec3 e2 = normalize(cross(gn, gc));
+  float lat = asin(clamp(dot(d,gn),-1.0,1.0));
+  float lon = atan(dot(d,e2), dot(d,gc));
+  float band = exp(-abs(lat)/0.22);
+  float glow = exp(-pow(acos(clamp(dot(d,gc),-1.0,1.0)),2.0)/0.12);
+  float gal = 0.5*band + 0.8*glow;
+  vec3 neb = mix(vec3(0.04,0.02,0.06), vec3(0.25,0.18,0.35), noise3(d*2.6));
+  neb *= 0.4 + 0.6*noise3(d*5.5 + vec3(12.0,14.0,18.0));
+  vec3 col = neb*0.3 + vec3(0.55,0.68,0.9)*gal*0.45;
+  vec2 uv = vec2((lon + 3.14159265)/6.2831853, (lat + 1.5707963)/3.1415926);
+  vec2 cell = floor(uv*vec2(64.0,36.0));
+  float h0 = hash3(vec3(cell, 0.0));
+  int n = int(floor(h0 * 5.0 * (1.0 + 5.0*band)));
+  if(n > 4) n = 4;
+  for(int k = 0; k < 4; k++){
+    if(k >= n) break;
+    float hx = hash3(vec3(cell, float(k) + 0.5));
+    float hy = hash3(vec3(cell, float(k) + 1.5));
+    float hb = hash3(vec3(cell, float(k) + 2.5));
+    vec2 spos = (cell + vec2(hx, hy)) / vec2(64.0, 36.0);
+    float slon = spos.x*6.2831853 - 3.1415926;
+    float slat = spos.y*3.1415926 - 1.5707963;
+    vec3 sd = vec3(cos(slat)*cos(slon), sin(slat), cos(slat)*sin(slon));
+    float dd = acos(clamp(dot(d,sd),-1.0,1.0));
+    float br = (0.3 + 0.7*hb) * (0.6 + 0.4*band);
+    col += br * exp(-(dd*dd)/(2.0*0.018*0.018)) * 1.4;
+  }
+  return col;
+}
+
+void main(){
+  vec2 p = (vUV*2.0 - 1.0) * vec2(uAspect, 1.0) * uTanHalfFov;
+  vec3 V = normalize(uFwd + uRight*p.x + uUp*p.y);
+  vec3 n1 = normalize(uCam);
+  float dn1 = dot(V, n1);
+  vec3 n2p = V - n1*dn1;
+  vec3 n2;
+  if(dot(n2p,n2p) < 1e-12){
+    n2 = normalize(cross(n1, vec3(0.001,1.0,0.002)));
+    if(dot(n2,n2) < 1e-6) n2 = normalize(cross(n1, vec3(1.0,0.0,0.001)));
+  } else n2 = normalize(n2p);
+  float vr = dn1, vp = dot(V, n2);
+  float r0 = length(uCam);
+  float u0 = 1.0/r0;
+  vec3 col = vec3(0.0);
+  if(abs(vp) < 1e-6){
+    // purely radial ray
+    float r = r0;
+    float s = vr > 0.0 ? 1.0 : -1.0;
+    bool cap = false;
+    for(int i = 0; i < 300; i++){
+      if(r < 2.0){ cap = true; break; }
+      if(r > 150.0) break;
+      r += s * (1.0*(1.0 + 0.1*r));
+    }
+    if(!cap) col = sky(V);
+  } else {
+    // photon stays in the plane spanned by the camera radius and the view direction.
+    // E = 1,  L = impact parameter.  drdtau = v^r_hat,  L = v^psi_hat * r / sqrt(1-2/r)
+    float L = vp * r0 * inversesqrt(max(1.0 - 2.0*u0, 1e-6));
+    float u = u0, w = -vr/L;          // u = 1/r,  w = du/dpsi
+    float psi = 0.0;
+    int sdir = L > 0.0 ? 1 : -1;
+    vec3 posPrev = uCam;
+    float yPrev = r0 * n1.y;
+    bool done = false, hitDisc = false, captured = false;
+    for(int i = 0; i < 350 && !done; i++){
+      float dpsi = 0.012*(1.0 + 10.0*u)*float(sdir);
+      // RK4 on du/dpsi = w, dw/dpsi = 3u^2 - u
+      float k1u = w, k1w = 3.0*u*u - u;
+      float u2 = u + 0.5*dpsi*k1u, w2 = w + 0.5*dpsi*k1w;
+      float k2u = w2, k2w = 3.0*u2*u2 - u2;
+      u2 = u + 0.5*dpsi*k2u; w2 = w + 0.5*dpsi*k2w;
+      float k3u = w2, k3w = 3.0*u2*u2 - u2;
+      u2 = u + dpsi*k3u; w2 = w + dpsi*k3w;
+      float k4u = w2, k4w = 3.0*u2*u2 - u2;
+      float un = u + (dpsi/6.0)*(k1u + 2.0*k2u + 2.0*k3u + k4u);
+      float wn = w + (dpsi/6.0)*(k1w + 2.0*k2w + 2.0*k3w + k4w);
+      float rn = 1.0/un;
+      if(!isinf(un) && !isnan(un) && !isinf(wn) && !isnan(wn)){
+        // nothing
+      } else { captured = true; done = true; break; }
+      if(rn < 2.0){ captured = true; done = true; break; }
+      if(rn > 150.0){
+        col = sky(normalize(cos(psi + dpsi)*n1 + sin(psi + dpsi)*n2));
+        done = true; break;
+      }
+      vec3 pos = rn*(cos(psi + dpsi)*n1 + sin(psi + dpsi)*n2);
+      float ycur = pos.y;
+      if(!hitDisc && uDiscOn > 0.5 && yPrev*ycur < 0.0){
+        float f = yPrev/(yPrev - ycur);
+        float psic = psi + f*dpsi;
+        float uc = u + f*(un - u);
+        float rc = 1.0/uc;
+        vec3 pc = rc*(cos(psic)*n1 + sin(psic)*n2);
+        float R = sqrt(pc.x*pc.x + pc.z*pc.z);
+        if(R >= 6.0 && R <= 20.0){
+          float wc = w + f*(wn - w);
+          float rdot = -wc * L;                 // dr/dlambda = -w * L
+          float phr = sqrt(max(1.0 - 2.0/R, 1e-6));
+          vec3 epsi = -sin(psic)*n1 + cos(psic)*n2;
+          vec3 er = normalize(pc);
+          vec3 dirStat = normalize((rdot/phr)*er + (L*uc)*epsi);
+          vec3 ephi = normalize(vec3(-pc.z, 0.0, pc.x));
+          float nphi = dot(dirStat, ephi);
+          float vg = inversesqrt(max(R - 2.0, 0.01));      // circular-orbit speed of gas (static frame)
+          float gam = 1.0/sqrt(max(1.0 - vg*vg, 0.01));
+          float wEmit = gam * (1.0/phr) * (1.0 - vg*nphi); // frequency measured by the gas
+          float g = (1.0/sqrt(max(1.0 - 2.0/length(uCam), 1e-6))) / max(wEmit, 1e-6);
+          g = clamp(g, 0.02, 6.0);
+          float phi = atan(pc.z, pc.x);
+          float tIn = smoothstep(20.0, 6.0, R);
+          vec3 base = mix(vec3(0.95,0.55,0.30), vec3(0.55,0.78,1.0), tIn); // hotter inside
+          float sw = 0.35 + 0.7*(0.5 + 0.5*sin(5.0*phi - 1.2*log(max(R,1.0)) + 0.7*sin(2.0*log(max(R,1.0))) + 0.3*uTime));
+          sw += 0.3*(noise3(pc*0.9)*0.5 + 0.5);
+          sw = clamp(sw, 0.0, 1.5);
+          float lum = (220.0/(R*R)) * sw * g*g*g;          // bolometric intensity shift g^3
+          if(g < 1.0) base = mix(base, vec3(1.0,0.5,0.25), 1.0 - g); // receding -> redder
+          else        base = mix(base, vec3(0.45,0.75,1.0), min(g - 1.0, 1.0)); // approaching -> bluer
+          col = base * lum;
+          hitDisc = true;
+          done = true;
+        }
+      }
+      if(!done){
+        u = un; w = wn; psi += dpsi;
+        posPrev = pos; yPrev = ycur;
+      }
+    }
+    if(!done && !captured && !hitDisc)
+      col = sky(normalize(cos(psi)*n1 + sin(psi)*n2));
+    if(captured) col = vec3(0.0);
+  }
+  col = col / (1.0 + col);
+  col = pow(col, vec3(0.4545));
+  fColor = vec4(col, 1.0);
+}`;
+
+function createProgram(vsSrc, fsSrc){
+  const vs = gl.createShader(gl.VERTEX_SHADER); gl.shaderSource(vs, vsSrc); gl.compileShader(vs);
+  if(!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(vs));
+  const fs = gl.createShader(gl.FRAGMENT_SHADER); gl.shaderSource(fs, fsSrc); gl.compileShader(fs);
+  if(!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(fs));
+  const prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+  if(!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  return prog;
+}
+const progMain = createProgram(vsMain, fsMain);
+const locMain = {};
+['uCam','uFwd','uRight','uUp','uTanHalfFov','uAspect','uTime','uDiscOn'].forEach(
+  n => locMain[n] = gl.getUniformLocation(progMain, n));
+
+const vsQuad = `#version 300 es
+precision highp float;
+in vec2 aPos;
+void main(){
+  gl_Position = vec4(aPos, 0.0, 1.0);
+  gl_PointSize = uPSize;
+}
+uniform float uPSize;
+`;
+const fsPoint = `#version 300 es
+precision highp float;
+uniform vec4 uColor;
+out vec4 fColor;
+void main(){
+  float d = length(gl_PointCoord - vec2(0.5));
+  if(d > 0.5) discard;
+  float a = 1.0 - d/0.5;
+  a = a*a*(3.0 - 2.0*a);
+  gl_FragColor = vec4(uColor.rgb, uColor.a*a);
+}`;
+const fsLine = `#version 300 es
+precision highp float;
+in vec4 vColor;
+out vec4 fColor;
+void main(){ fColor = vColor; }`;
+
+const progPoint = createProgram(vsQuad, fsPoint);
+const uPSize = gl.getUniformLocation(progPoint, 'uPSize');
+const uPColor = gl.getUniformLocation(progPoint, 'uColor');
+const progLine = createProgram(vsQuad, fsLine);
+const locLineColor = gl.getUniformLocation(progLine, 'uColor'); // not used; per-vertex color
+// (kept simple: per-vertex color via attribute below)
+const progLineAttr = createProgram(
+  `#version 300 es
+precision highp float;
+in vec2 aPos;
+in vec4 aCol;
+out vec4 vColor;
+void main(){ gl_Position = vec4(aPos,0.0,1.0); vColor = aCol; }`,
+  fsLine);
+
+const vaoMain = gl.createVertexArray();
+gl.bindVertexArray(vaoMain);
+const bufTri = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, bufTri);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 4,-1, -1,4]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+
+const bufLinePos = gl.createBuffer();
+const bufLineCol = gl.createBuffer();
+const vaoLine = gl.createVertexArray();
+const aLinePos = gl.getAttribLocation(progLineAttr, 'aPos');
+const aLineCol = gl.getAttribLocation(progLineAttr, 'aCol');
+gl.bindVertexArray(vaoLine);
+gl.bindBuffer(gl.ARRAY_BUFFER, bufLinePos);
+gl.enableVertexAttribArray(aLinePos); gl.vertexAttribPointer(aLinePos, 2, gl.FLOAT, false, 0, 0);
+gl.bindBuffer(gl.ARRAY_BUFFER, bufLineCol);
+gl.enableVertexAttribArray(aLineCol); gl.vertexAttribPointer(aLineCol, 4, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+
+const bufPointPos = gl.createBuffer();
+const vaoPoint = gl.createVertexArray();
+gl.bindVertexArray(vaoPoint);
+gl.bindBuffer(gl.ARRAY_BUFFER, bufPointPos);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+
+/* ================= application state ================= */
+const state = { r: 20, elev: 15*DEG, azim: 0, fov: 45*DEG, disc: true, grid: false,
+  moving: false, lastInput: 0, driftStopped: false, scale: 1, targetScale: 1 };
+const probe = { active: false, r: 12, r0: 12, tau: 0, t: 0, n: v3(1,0,0), pos: v3(12,0,0), crossed: false };
+let camPos = v3(0,0,0), fwd = v3(0,0,-1), right = v3(1,0,0), up = v3(0,1,0);
+let viewMat = new Float32Array(16), projMat = new Float32Array(16);
+let timeNow = 0, lastFrame = performance.now(), frames = 0, fps = 0, fpsT = 0;
+
+function lookAt(eye, center, u){
+  const f = norm(sub(center, eye));
+  const s = norm(cross(f, u));
+  const uu = cross(s, f);
+  return new Float32Array([
+    s.x, uu.x, -f.x, 0,
+    s.y, uu.y, -f.y, 0,
+    s.z, uu.z, -f.z, 0,
+    -dot(s, eye), -dot(uu, eye), dot(f, eye), 1
+  ]);
+}
+function perspective(fov, aspect, near, far){
+  const f = 1/Math.tan(fov/2), nf = 1/(near - far);
+  return new Float32Array([
+    f/aspect, 0, 0, 0,
+    0, f, 0, 0,
+    0, 0, (far+near)*nf, -1,
+    0, 0, 2*far*near*nf, 0
+  ]);
+}
+function matVec(m, v){
+  return { x: m[0]*v.x + m[4]*v.y + m[8]*v.z + m[12]*v.w,
+           y: m[1]*v.x + m[5]*v.y + m[9]*v.z + m[13]*v.w,
+           z: m[2]*v.x + m[6]*v.y + m[10]*v.z + m[14]*v.w,
+           w: m[3]*v.x + m[7]*v.y + m[11]*v.z + m[15]*v.w };
+}
+function projectPoint(p){
+  const v = matVec(viewMat, {x:p.x, y:p.y, z:p.z, w:1});
+  const c = matVec(projMat, v);
+  if(!isFinite(c.w) || c.w <= 0) return null;
+  return {x: c.x/c.w, y: c.y/c.w};
+}
+
+function updateCamera(){
+  const r = state.r, el = state.elev, az = state.azim;
+  const cy = r*Math.sin(el), cxz = r*Math.cos(el);
+  camPos = v3(cxz*Math.cos(az), cy, cxz*Math.sin(az));
+  fwd = norm(mul(camPos, -1));
+  right = norm(cross(fwd, v3(0,1,0)));
+  up = norm(cross(right, fwd));
+  viewMat = lookAt(camPos, v3(0,0,0), up);
+  projMat = perspective(state.fov, canvas.width/canvas.height, 0.5, 2000);
+}
+
+/* ================= geodesic tracing (JS mirror of the shader, for overlays) ================= */
+function traceRayJS(C, V){
+  const n1 = norm(C);
+  let dn1 = dot(V, n1);
+  let n2p = sub(V, mul(n1, dn1));
+  let n2;
+  if(dot(n2p, n2p) < 1e-12){
+    n2 = norm(cross(n1, v3(0.001,1,0.002)));
+    if(dot(n2, n2) < 1e-6) n2 = norm(cross(n1, v3(1,0,0.001)));
+  } else n2 = norm(n2p);
+  const vr = dn1, vp = dot(V, n2);
+  const r0 = len(C);
+  const points = [];
+  if(Math.abs(vp) < 1e-6){
+    let r = r0, s = vr > 0 ? 1 : -1;
+    for(let i = 0; i < 3000; i++){
+      points.push(mul(n1, r));
+      if(r < 2) return {points, captured: true};
+      if(r > 150) return {points, captured: false};
+      r += s * (0.5*(1 + 0.05*r));
+    }
+    return {points, captured: false};
+  }
+  const L = vp * r0 / Math.sqrt(1 - 2/r0);
+  let u = 1/r0, w = -vr/L, psi = 0;
+  const sdir = L > 0 ? 1 : -1;
+  for(let i = 0; i < 4000; i++){
+    const dpsi = 0.003*(1 + 20*u)*sdir;
+    const k1u = w, k1w = 3*u*u - u;
+    let u2 = u + 0.5*dpsi*k1u, w2 = w + 0.5*dpsi*k1w;
+    const k2u = w2, k2w = 3*u2*u2 - u2;
+    u2 = u + 0.5*dpsi*k2u; w2 = w + 0.5*dpsi*k2w;
+    const k3u = w2, k3w = 3*u2*u2 - u2;
+    u2 = u + dpsi*k3u; w2 = w + dpsi*k3w;
+    const k4u = w2, k4w = 3*u2*u2 - u2;
+    u += (dpsi/6)*(k1u + 2*k2u + 2*k3u + k4u);
+    w += (dpsi/6)*(k1w + 2*k2w + 2*k3w + k4w);
+    psi += dpsi;
+    if(!isFinite(u) || !isFinite(w)) return {points, captured: true};
+    const rn = 1/u;
+    points.push(add(mul(n1, Math.cos(psi)*rn), mul(n2, Math.sin(psi)*rn)));
+    if(rn < 2) return {points, captured: true};
+    if(rn > 150) return {points, captured: false};
+  }
+  return {points, captured: false};
+}
+
+function drawGrid(){
+  const tanF = Math.tan(state.fov/2);
+  const aspect = canvas.width / canvas.height;
+  const nx = 6, ny = 4;
+  for(let j = 0; j < ny; j++){
+    for(let i = 0; i < nx; i++){
+      const fx = (i + 0.5)/nx - 0.5, fy = (j + 0.5)/ny - 0.5;
+      const px = fx * 2 * tanF * aspect;
+      const py = fy * 2 * tanF;
+      const V = norm(add3(fwd, mul(right, px), mul(up, py)));
+      const tr = traceRayJS(camPos, V);
+      const pts = [];
+      for(const p of tr.points){
+        const prj = projectPoint(p);
+        if(prj) pts.push(prj);
+      }
+      if(pts.length < 2) continue;
+      const pos = new Float32Array(pts.length*2);
+      const col = new Float32Array(pts.length*4);
+      const baseCol = tr.captured ? [0.7,0.2,0.2,0.5] : [0.2,0.7,1,0.6];
+      for(let k = 0; k < pts.length; k++){
+        pos[2*k] = pts[k].x; pos[2*k+1] = pts[k].y;
+        const t = k/(pts.length-1);
+        col[4*k] = baseCol[0]; col[4*k+1] = baseCol[1]; col[4*k+2] = baseCol[2];
+        col[4*k+3] = baseCol[3]*(1 - 0.5*t);
+      }
+      gl.bindVertexArray(vaoLine);
+      gl.useProgram(progLineAttr);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufLinePos); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ARRAY_BUFFER, bufLineCol); gl.bufferData(gl.ARRAY_BUFFER, col, gl.DYNAMIC_DRAW);
+      gl.drawArrays(gl.LINE_STRIP, 0, pts.length);
+    }
+  }
+  // critical curve (shadow edge) reference ring
+  const sinAlpha = BC * Math.sqrt(1 - 2/state.r) / state.r;
+  if(sinAlpha < 1){
+    const screenR = Math.tan(Math.asin(sinAlpha)) / Math.tan(state.fov/2);
+    const n = 64;
+    const pos = new Float32Array(n*2);
+    const col = new Float32Array(n*4);
+    for(let i = 0; i < n; i++){
+      const a = 2*Math.PI*i/n;
+      pos[2*i] = screenR * aspect * Math.cos(a);
+      pos[2*i+1] = screenR * Math.sin(a);
+      col[4*i] = 0.9; col[4*i+1] = 0.35; col[4*i+2] = 0.35; col[4*i+3] = 0.8;
+    }
+    gl.bindVertexArray(vaoLine);
+    gl.useProgram(progLineAttr);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufLinePos); gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, bufLineCol); gl.bufferData(gl.ARRAY_BUFFER, col, gl.DYNAMIC_DRAW);
+    gl.drawArrays(gl.LINE_LOOP, 0, n);
+  }
+}
+
+function drawProbe(){
+  if(!probe.active) return;
+  const prj = projectPoint(probe.pos);
+  if(!prj) return;
+  const g = Math.sqrt(Math.max(0, 1 - 2/probe.r) / Math.max(1e-6, 1 - 2/state.r));
+  const alpha = Math.min(1, g*1.5);
+  if(alpha <= 0) return;
+  gl.bindVertexArray(vaoPoint);
+  gl.useProgram(progPoint);
+  gl.bindBuffer(gl.ARRAY_BUFFER, bufPointPos);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([prj.x, prj.y]), gl.DYNAMIC_DRAW);
+  gl.uniform1f(uPSize, 10);
+  gl.uniform4f(uPColor, 1.0, 0.5 + 0.5*g, 0.2 + 0.5*g, alpha);
+  gl.drawArrays(gl.POINTS, 0, 1);
+}
+
+/* probe radial timelike free fall from rest at r0 */
+function updateProbe(dt){
+  if(!probe.active) return;
+  if(!probe.crossed){
+    const e = Math.sqrt(1 - 2/probe.r0);
+    let step = Math.min(dt*0.002, 0.05);
+    const r = probe.r;
+    const k1 = -Math.sqrt(Math.max(0, 2*(1/r - 1/probe.r0)));
+    const rm = Math.max(2.0, r + 0.5*step*k1);
+    const k2 = -Math.sqrt(Math.max(0, 2*(1/rm - 1/probe.r0)));
+    let rn = Math.max(2.0, r + step*k2);
+    probe.tau += step;
+    probe.t += (e / Math.max(1 - 2/r, 1e-6)) * step;
+    probe.r = rn;
+    probe.pos = mul(probe.n, rn);
+    if(rn <= 2){
+      probe.crossed = true;
+      probe.tau = holeFall(probe.r0);
+    }
+  } else {
+    probe.t += dt * 0.001; // far-away time keeps running: never arrives
+  }
+}
+
+function resizeCanvas(){
+  const w = Math.max(2, Math.floor(window.innerWidth * state.scale));
+  const h = Math.max(2, Math.floor(window.innerHeight * state.scale));
+  if(canvas.width !== w || canvas.height !== h){
+    canvas.width = w; canvas.height = h;
+  }
+  canvas.style.width = window.innerWidth + 'px';
+  canvas.style.height = window.innerHeight + 'px';
+}
+
+function drawFrame(){
+  const now = performance.now();
+  const dt = Math.min(now - lastFrame, 50); lastFrame = now;
+  timeNow += dt * 0.001;
+  const moving = state.moving;
+  state.moving = false;
+  const idle = now - state.lastInput;
+  if(moving || idle < 600) state.targetScale = 0.5;
+  else if(idle > 5000 && !state.driftStopped){
+    state.azim += 1e-4 * dt;
+    state.elev += 0.00005 * Math.sin(now * 0.002) * dt;
+  }
+  if(idle > 1500) state.targetScale = 1.0;
+  state.scale += (state.targetScale - state.scale) * 0.15;
+  if(Math.abs(state.targetScale - state.scale) < 0.005) state.scale = state.targetScale;
+  state.r = Math.max(5, Math.min(60, state.r));
+  state.elev = Math.max(-1.4, Math.min(1.4, state.elev));
+  resizeCanvas();
+  updateCamera();
+  updateProbe(dt);
+
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.clearColor(0,0,0,1);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+
+  gl.useProgram(progMain);
+  gl.bindVertexArray(vaoMain);
+  gl.uniform3f(locMain.uCam, camPos.x, camPos.y, camPos.z);
+  gl.uniform3f(locMain.uFwd, fwd.x, fwd.y, fwd.z);
+  gl.uniform3f(locMain.uRight, right.x, right.y, right.z);
+  gl.uniform3f(locMain.uUp, up.x, up.y, up.z);
+  gl.uniform1f(locMain.uTanHalfFov, Math.tan(state.fov/2));
+  gl.uniform1f(locMain.uAspect, canvas.width/canvas.height);
+  gl.uniform1f(locMain.uTime, timeNow);
+  gl.uniform1f(locMain.uDiscOn, state.disc ? 1 : 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.disable(gl.DEPTH_TEST);
+  if(state.grid) drawGrid();
+  drawProbe();
+  gl.disable(gl.BLEND);
+
+  frames++;
+  if(now - fpsT >= 1000){ fps = frames*1000/(now - fpsT); frames = 0; fpsT = now; }
+  updatePanel();
+  requestAnimationFrame(drawFrame);
+}
+
+function updatePanel(){
+  document.getElementById('dist').textContent = state.r.toFixed(2);
+  document.getElementById('fps').textContent = fps.toFixed(1);
+  const p = document.getElementById('probe');
+  if(probe.active){
+    p.style.display = '';
+    document.getElementById('ptau').textContent = probe.tau.toFixed(2);
+    document.getElementById('ptime').textContent = probe.t.toFixed(2);
+  } else p.style.display = 'none';
+}
+
+function dropProbe(){
+  probe.active = true; probe.r = 12; probe.r0 = 12; probe.tau = 0; probe.t = 0;
+  probe.crossed = false; probe.n = norm(camPos); probe.pos = mul(probe.n, 12);
+}
+
+/* ================= input ================= */
+let isDown = false;
+canvas.addEventListener('pointerdown', e => { isDown = true; state.moving = true; state.lastInput = performance.now(); state.driftStopped = false; });
+canvas.addEventListener('pointermove', e => {
+  if(!isDown) return;
+  state.moving = true; state.lastInput = performance.now(); state.driftStopped = false;
+  state.azim += e.movementX * 0.004;
+  state.elev -= e.movementY * 0.004;
+});
+window.addEventListener('pointerup', () => isDown = false);
+window.addEventListener('pointercancel', () => isDown = false);
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  state.moving = true; state.lastInput = performance.now(); state.driftStopped = false;
+  state.r *= e.deltaY > 0 ? 1.03 : 0.97;
+}, {passive: false});
+window.addEventListener('keydown', e => {
+  const k = e.key;
+  if(k === 'd' || k === 'D'){ state.disc = !state.disc; state.moving = true; state.lastInput = performance.now(); state.driftStopped = false; }
+  else if(k === 'g' || k === 'G'){ state.grid = !state.grid; state.moving = true; state.lastInput = performance.now(); state.driftStopped = false; }
+  else if(k === 'p' || k === 'P'){ dropProbe(); state.moving = true; state.lastInput = performance.now(); state.driftStopped = false; }
+});
+
+/* ================= test hook ================= */
+function holeView(o){
+  state.r = Math.max(5, Math.min(60, Number(o.r)));
+  state.elev = Number(o.elevation) * DEG;
+  state.azim = 0;
+  state.driftStopped = true;
+  state.disc = !!o.disc;
+  state.lastInput = performance.now();
+  state.targetScale = 1; state.scale = 1;
+  resizeCanvas();
+  updateCamera();
+  updateProbe(0);
+  drawFrame(); // one full-resolution frame, synchronously
+  return 45;   // vertical field of view in degrees
+}
+
+window.hole = { deflection: holeDeflection, orbit: holeOrbit, fall: holeFall, view: holeView };
+
+lastFrame = performance.now();
+fpsT = lastFrame;
+updateCamera();
+requestAnimationFrame(drawFrame);
+</script>
+</body>
+</html>

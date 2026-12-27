@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Wire Routing Puzzle</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  background: #1a1a2e;
+  color: #eee;
+  font-family: 'Segoe UI', sans-serif;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  overflow: hidden;
+}
+#controls {
+  display: flex;
+  gap: 10px;
+  margin: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+button {
+  background: #4a4a6a;
+  color: #fff;
+  border: none;
+  padding: 10px 20px;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 14px;
+  transition: background 0.2s;
+}
+button:hover { background: #5a5a7a; }
+button:active { background: #3a3a5a; }
+#sizeControl {
+  background: #4a4a6a;
+  color: #fff;
+  border: none;
+  padding: 10px;
+  border-radius: 5px;
+  font-size: 14px;
+}
+#status {
+  font-size: 16px;
+  min-height: 24px;
+  text-align: center;
+  margin: 5px;
+}
+#board {
+  background: #0f0f1a;
+  border: 2px solid #333;
+  border-radius: 8px;
+}
+.pulse {
+  animation: pulse 0.5s ease-out;
+}
+@keyframes pulse {
+  0% { filter: brightness(1); }
+  50% { filter: brightness(1.8); }
+  100% { filter: brightness(1); }
+}
+</style>
+</head>
+<body>
+<div id="controls">
+  <select id="sizeControl">
+    <option value="5">5x5</option>
+    <option value="6" selected>6x6</option>
+    <option value="7">7x7</option>
+    <option value="8">8x8</option>
+    <option value="9">9x9</option>
+    <option value="10">10x10</option>
+    <option value="11">11x11</option>
+    <option value="12">12x12</option>
+    <option value="13">13x13</option>
+    <option value="14">14x14</option>
+  </select>
+  <button id="newBoardBtn">NEW BOARD</button>
+  <button id="clearBtn">CLEAR</button>
+  <button id="routeAllBtn">ROUTE ALL</button>
+</div>
+<div id="status"></div>
+<canvas id="board"></canvas>
+
+<script>
+const COLORS = [
+  '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFEEAD',
+  '#D4A5A5', '#9B59B6', '#3498DB', '#E74C3C', '#2ECC71',
+  '#F39C12', '#1ABC9C', '#E91E63', '#00BCD4'
+];
+
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+
+let board = { size: 6, pairs: [], wires: {} };
+let animating = false;
+let animationId = null;
+let bestSolution = null;
+let bestWireCount = Infinity;
+
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
+const sizeControl = document.getElementById('sizeControl');
+const newBoardBtn = document.getElementById('newBoardBtn');
+const clearBtn = document.getElementById('clearBtn');
+const routeAllBtn = document.getElementById('routeAllBtn');
+
+let dragStart = null;
+
+function resizeCanvas() {
+  const maxSize = Math.min(window.innerWidth - 40, window.innerHeight - 150);
+  canvas.width = maxSize;
+  canvas.height = maxSize;
+  draw();
+}
+
+function draw() {
+  const { size, pairs, wires } = board;
+  const cellSize = canvas.width / size;
+
+  ctx.fillStyle = '#0f0f1a';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Grid lines
+  ctx.strokeStyle = '#2a2a3a';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= size; i++) {
+    ctx.beginPath();
+    ctx.moveTo(i * cellSize, 0);
+    ctx.lineTo(i * cellSize, canvas.height);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(0, i * cellSize);
+    ctx.lineTo(canvas.width, i * cellSize);
+    ctx.stroke();
+  }
+
+  // Wires
+  for (const [id, path] of Object.entries(wires)) {
+    if (path.length < 2) continue;
+    const color = COLORS[LETTERS.indexOf(id) % COLORS.length];
+    ctx.strokeStyle = color;
+    ctx.lineWidth = Math.max(3, cellSize / 4);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < path.length; i++) {
+      const [r, c] = path[i];
+      const x = c * cellSize + cellSize / 2;
+      const y = r * cellSize + cellSize / 2;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  // Pins
+  for (const pair of pairs) {
+    const color = COLORS[LETTERS.indexOf(pair.id) % COLORS.length];
+    for (const [r, c] of [pair.from, pair.to]) {
+      const x = c * cellSize + cellSize / 2;
+      const y = r * cellSize + cellSize / 2;
+      const radius = Math.min(cellSize / 3, 15);
+
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 15;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+
+      ctx.fillStyle = '#fff';
+      ctx.font = `bold ${Math.min(cellSize / 4, 12)}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(pair.id, x, y);
+    }
+  }
+}
+
+function getCell(r, c) {
+  if (r < 0 || c < 0 || r >= board.size || c >= board.size) return null;
+  return { r, c };
+}
+
+function isPin(r, c) {
+  for (const pair of board.pairs) {
+    if ((pair.from[0] === r && pair.from[1] === c) ||
+        (pair.to[0] === r && pair.to[1] === c)) {
+      return pair;
+    }
+  }
+  return null;
+}
+
+function getOccupiedCells() {
+  const occupied = new Set();
+  for (const [id, path] of Object.entries(board.wires)) {
+    for (const [r, c] of path) {
+      occupied.add(`${r},${c}`);
+    }
+  }
+  return occupied;
+}
+
+function canTraverse(r, c, currentWireId) {
+  const pair = isPin(r, c);
+  if (pair) {
+    return pair.id === currentWireId;
+  }
+  const occupied = getOccupiedCells();
+  return !occupied.has(`${r},${c}`);
+}
+
+function manualRoute(startR, startC, endR, endC, wireId) {
+  const path = [[startR, startC]];
+  let currR = startR, currC = startC;
+
+  while (currR !== endR || currC !== endC) {
+    const dr = Math.sign(endR - currR);
+    const dc = Math.sign(endC - currC);
+
+    if (dr !== 0 && canTraverse(currR + dr, currC, wireId)) {
+      currR += dr;
+    } else if (dc !== 0 && canTraverse(currR, currC + dc, wireId)) {
+      currC += dc;
+    } else {
+      return null;
+    }
+    path.push([currR, currC]);
+  }
+
+  return path;
+}
+
+function removeWire(wireId) {
+  delete board.wires[wireId];
+  draw();
+}
+
+function setWire(wireId, path) {
+  board.wires[wireId] = path;
+  draw();
+}
+
+function clearWires() {
+  board.wires = {};
+  draw();
+  statusEl.textContent = '';
+}
+
+function generateRandomBoard(size) {
+  const pairs = [];
+  const occupied = new Set();
+  const numPairs = Math.min(Math.floor(size * size / 4), 14);
+
+  for (let i = 0; i < numPairs; i++) {
+    let from, to;
+    let attempts = 0;
+    do {
+      from = [Math.floor(Math.random() * size), Math.floor(Math.random() * size)];
+      to = [Math.floor(Math.random() * size), Math.floor(Math.random() * size)];
+      attempts++;
+    } while (
+      attempts < 1000 &&
+      (occupied.has(`${from[0]},${from[1]}`) ||
+       occupied.has(`${to[0]},${to[1]}`) ||
+       (from[0] === to[0] && from[1] === to[1]))
+    );
+
+    if (attempts >= 1000) break;
+
+    occupied.add(`${from[0]},${from[1]}`);
+    occupied.add(`${to[0]},${to[1]}`);
+    pairs.push({ id: LETTERS[i], from, to });
+  }
+
+  return { size, pairs };
+}
+
+function ensureSolvable(size) {
+  let attempts = 0;
+  while (attempts < 100) {
+    const testBoard = generateRandomBoard(size);
+    if (testBoard.pairs.length === 0) {
+      attempts++;
+      continue;
+    }
+
+    const checkBoard = { size: testBoard.size, pairs: testBoard.pairs, wires: {} };
+    const solution = solveBoard(checkBoard, false, 5000);
+
+    if (solution.solved) {
+      return testBoard;
+    }
+    attempts++;
+  }
+
+  return { size, pairs: [{ id: 'A', from: [0, 0], to: [0, 1] }] };
+}
+
+function solveBoard(testBoard, animate, timeLimit = 20000) {
+  const startTime = performance.now();
+  const { size, pairs } = testBoard;
+
+  if (pairs.length === 0) {
+    return { solved: true, ms: 0, paths: {}, wireCount: 0 };
+  }
+
+  const bestPaths = {};
+  let bestTotalWire = Infinity;
+  let foundSolution = false;
+  let updateCount = 0;
+
+  const pinMap = new Map();
+  for (const pair of pairs) {
+    pinMap.set(`${pair.from[0]},${pair.from[1]}`, pair.id);
+    pinMap.set(`${pair.to[0]},${pair.to[1]}`, pair.id);
+  }
+
+  function getOccupied(wires) {
+    const occupied = new Set();
+    for (const path of Object.values(wires)) {
+      for (const [r, c] of path) {
+        occupied.add(`${r},${c}`);
+      }
+    }
+    return occupied;
+  }
+
+  function canUse(r, c, wireId, wires) {
+    const key = `${r},${c}`;
+    if (pinMap.has(key)) {
+      return pinMap.get(key) === wireId;
+    }
+    const occupied = getOccupied(wires);
+    return !occupied.has(key);
+  }
+
+  function findPathBFS(wires, from, to, wireId) {
+    const queue = [[from, [from]]];
+    const seen = new Set([`${from[0]},${from[1]}`]);
+
+    while (queue.length > 0) {
+      const [curr, path] = queue.shift();
+
+      if (curr[0] === to[0] && curr[1] === to[1]) {
+        return path;
+      }
+
+      const directions = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+      for (const [dr, dc] of directions) {
+        const nr = curr[0] + dr, nc = curr[1] + dc;
+        if (nr < 0 || nc < 0 || nr >= size || nc >= size) continue;
+        const key = `${nr},${nc}`;
+        if (seen.has(key)) continue;
+        if (canUse(nr, nc, wireId, wires)) {
+          seen.add(key);
+          queue.push([[nr, nc], [...path, [nr, nc]]]);
+        }
+      }
+    }
+    return null;
+  }
+
+  function solveRecursive(pairIndex, wires) {
+    const elapsed = performance.now() - startTime;
+    if (elapsed > timeLimit) return false;
+
+    if (pairIndex >= pairs.length) {
+      const totalWire = Object.values(wires).reduce((sum, p) => sum + p.length, 0);
+      if (totalWire < bestTotalWire) {
+        bestTotalWire = totalWire;
+        for (const [id, path] of Object.entries(wires)) {
+          bestPaths[id] = path;
+        }
+        foundSolution = true;
+      }
+      return true;
+    }
+
+    const pair = pairs[pairIndex];
+    const from = pair.from, to = pair.to;
+
+    const directions = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+    const paths = [];
+
+    for (const [dr, dc] of directions) {
+      const nr = from[0] + dr, nc = from[1] + dc;
+      if (nr >= 0 && nc >= 0 && nr < size && nc < size && canUse(nr, nc, pair.id, wires)) {
+        const tempWires = { ...wires, [pair.id]: [[from[0], from[1]], [nr, nc]] };
+        const path = findPathBFS(tempWires, [nr, nc], to, pair.id);
+        if (path) {
+          paths.push([[from[0], from[1]], ...path.slice(1)]);
+        }
+      }
+    }
+
+    paths.sort((a, b) => a.length - b.length);
+
+    for (const path of paths) {
+      const newWires = { ...wires, [pair.id]: path };
+      if (solveRecursive(pairIndex + 1, newWires)) {
+        if (animate) {
+          testBoard.wires = { ...newWires };
+          draw();
+          updateCount++;
+          if (updateCount % 20 === 0) {
+            if (performance.now() - startTime < timeLimit) {
+              // Yield to browser
+            }
+          }
+        }
+      }
+    }
+
+    return foundSolution;
+  }
+
+  solveRecursive(0, {});
+
+  return {
+    solved: foundSolution,
+    ms: performance.now() - startTime,
+    paths: bestPaths,
+    wireCount: bestTotalWire
+  };
+}
+
+function animateRoute() {
+  if (animating) return;
+  animating = true;
+
+  const testBoard = { size: board.size, pairs: board.pairs, wires: {} };
+  const startTime = performance.now();
+  let bestPaths = {};
+  let bestTotalWire = Infinity;
+  let foundSolution = false;
+  let updateCount = 0;
+
+  const pinMap = new Map();
+  for (const pair of board.pairs) {
+    pinMap.set(`${pair.from[0]},${pair.from[1]}`, pair.id);
+    pinMap.set(`${pair.to[0]},${pair.to[1]}`, pair.id);
+  }
+
+  function getOccupied(wires) {
+    const occupied = new Set();
+    for (const path of Object.values(wires)) {
+      for (const [r, c] of path) {
+        occupied.add(`${r},${c}`);
+      }
+    }
+    return occupied;
+  }
+
+  function canUse(r, c, wireId, wires) {
+    const key = `${r},${c}`;
+    if (pinMap.has(key)) {
+      return pinMap.get(key) === wireId;
+    }
+    const occupied = getOccupied(wires);
+    return !occupied.has(key);
+  }
+
+  function findPathBFS(wires, from, to, wireId) {
+    const queue = [[from, [from]]];
+    const seen = new Set([`${from[0]},${from[1]}`]);
+
+    while (queue.length > 0) {
+      const [curr, path] = queue.shift();
+
+      if (curr[0] === to[0] && curr[1] === to[1]) {
+        return path;
+      }
+
+      const directions = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+      for (const [dr, dc] of directions) {
+        const nr = curr[0] + dr, nc = curr[1] + dc;
+        if (nr < 0 || nc < 0 || nr >= board.size || nc >= board.size) continue;
+        const key = `${nr},${nc}`;
+        if (seen.has(key)) continue;
+        if (canUse(nr, nc, wireId, wires)) {
+          seen.add(key);
+          queue.push([[nr, nc], [...path, [nr, nc]]]);
+        }
+      }
+    }
+    return null;
+  }
+
+  function animateRecursive(pairIndex, wires) {
+    const elapsed = performance.now() - startTime;
+    if (elapsed > 20000) return false;
+
+    if (pairIndex >= board.pairs.length) {
+      const totalWire = Object.values(wires).reduce((sum, p) => sum + p.length, 0);
+      if (totalWire < bestTotalWire) {
+        bestTotalWire = totalWire;
+        for (const [id, path] of Object.entries(wires)) {
+          bestPaths[id] = path;
+        }
+        foundSolution = true;
+      }
+      return true;
+    }
+
+    const pair = board.pairs[pairIndex];
+    const from = pair.from, to = pair.to;
+
+    const directions = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+    const paths = [];
+
+    for (const [dr, dc] of directions) {
+      const nr = from[0] + dr, nc = from[1] + dc;
+      if (nr >= 0 && nc >= 0 && nr < board.size && nc < board.size && canUse(nr, nc, pair.id, wires)) {
+        const tempWires = { ...wires, [pair.id]: [[from[0], from[1]], [nr, nc]] };
+        const path = findPathBFS(tempWires, [nr, nc], to, pair.id);
+        if (path) {
+          paths.push([[from[0], from[1]], ...path.slice(1)]);
+        }
+      }
+    }
+
+    paths.sort((a, b) => a.length - b.length);
+
+    for (const path of paths) {
+      const newWires = { ...wires, [pair.id]: path };
+      board.wires = newWires;
+      draw();
+      updateCount++;
+
+      if (animateRecursive(pairIndex + 1, newWires)) {
+        // Continue
+      }
+    }
+
+    return foundSolution;
+  }
+
+  animateRecursive(0, {});
+
+  animating = false;
+
+  if (foundSolution) {
+    board.wires = bestPaths;
+    draw();
+
+    setTimeout(() => {
+      canvas.classList.add('pulse');
+      setTimeout(() => canvas.classList.remove('pulse'), 500);
+    }, 100);
+
+    const elapsed = performance.now() - startTime;
+    statusEl.textContent = `ROUTED in ${elapsed.toFixed(1)}ms - Total wire: ${bestTotalWire}`;
+  } else {
+    statusEl.textContent = 'NO ROUTE FOUND';
+  }
+}
+
+function load(newBoard) {
+  board = { size: newBoard.size, pairs: newBoard.pairs, wires: {} };
+  sizeControl.value = newBoard.size;
+  resizeCanvas();
+  statusEl.textContent = '';
+}
+
+function solve() {
+  return new Promise((resolve) => {
+    const testBoard = { size: board.size, pairs: board.pairs, wires: {} };
+    const result = solveBoard(testBoard, false, 20000);
+
+    resolve({
+      solved: result.solved,
+      ms: result.ms,
+      paths: result.paths
+    });
+  });
+}
+
+function random(size) {
+  return ensureSolvable(size);
+}
+
+canvas.addEventListener('mousedown', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  const cellSize = canvas.width / board.size;
+  const c = Math.floor(x / cellSize);
+  const r = Math.floor(y / cellSize);
+
+  const pair = isPin(r, c);
+  if (pair) {
+    dragStart = { r, c, pair };
+  }
+});
+
+canvas.addEventListener('mousemove', (e) => {
+  if (!dragStart) return;
+
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  const cellSize = canvas.width / board.size;
+  const c = Math.floor(x / cellSize);
+  const r = Math.floor(y / cellSize);
+
+  const path = manualRoute(dragStart.r, dragStart.c, r, c, dragStart.pair.id);
+  if (path) {
+    setWire(dragStart.pair.id, path);
+  }
+  draw();
+});
+
+canvas.addEventListener('mouseup', (e) => {
+  if (!dragStart) return;
+
+  const rect = canvas.getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const y = e.clientY - rect.top;
+  const cellSize = canvas.width / board.size;
+  const c = Math.floor(x / cellSize);
+  const r = Math.floor(y / cellSize);
+
+  const pairAtEnd = isPin(r, c);
+
+  if (pairAtEnd && pairAtEnd.id === dragStart.pair.id) {
+    const path = manualRoute(dragStart.r, dragStart.c, r, c, dragStart.pair.id);
+    if (path) {
+      setWire(dragStart.pair.id, path);
+    }
+  } else {
+    const currentWire = board.wires[dragStart.pair.id];
+    if (currentWire) {
+      const lastCell = currentWire[currentWire.length - 1];
+      if (lastCell[0] === r && lastCell[1] === c) {
+        setWire(dragStart.pair.id, currentWire.slice(0, -1));
+      } else {
+        removeWire(dragStart.pair.id);
+      }
+    }
+  }
+
+  dragStart = null;
+  draw();
+});
+
+canvas.addEventListener('mouseleave', () => {
+  if (dragStart) {
+    removeWire(dragStart.pair.id);
+    dragStart = null;
+    draw();
+  }
+});
+
+newBoardBtn.addEventListener('click', () => {
+  const size = parseInt(sizeControl.value);
+  const newBoard = ensureSolvable(size);
+  load(newBoard);
+});
+
+clearBtn.addEventListener('click', clearWires);
+
+routeAllBtn.addEventListener('click', animateRoute);
+
+sizeControl.addEventListener('change', () => {
+  const size = parseInt(sizeControl.value);
+  const newBoard = ensureSolvable(size);
+  load(newBoard);
+});
+
+window.addEventListener('resize', resizeCanvas);
+
+window.router = { load, solve, random };
+
+load(generateRandomBoard(6));
+resizeCanvas();
+</script>
+</body>
+</html>

@@ -1,0 +1,914 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Marble Run Physics Sandbox</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            overflow: hidden;
+            background: #1a1a2e;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        #canvas-container {
+            width: 100vw;
+            height: 100vh;
+        }
+        #ui-overlay {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            color: white;
+            z-index: 100;
+        }
+        #combo-counter {
+            font-size: 48px;
+            font-weight: bold;
+            text-shadow: 0 0 20px rgba(255, 215, 0, 0.8);
+            color: #ffd700;
+            transition: transform 0.1s;
+        }
+        #combo-counter.pulse {
+            transform: scale(1.3);
+        }
+        #combo-label {
+            font-size: 16px;
+            opacity: 0.8;
+        }
+        #controls {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            gap: 15px;
+            z-index: 100;
+        }
+        button {
+            padding: 15px 30px;
+            font-size: 18px;
+            font-weight: bold;
+            border: none;
+            border-radius: 10px;
+            cursor: pointer;
+            transition: all 0.2s;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+        #drop-marbles {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            box-shadow: 0 5px 20px rgba(102, 126, 234, 0.5);
+        }
+        #drop-marbles:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 8px 30px rgba(102, 126, 234, 0.7);
+        }
+        #drop-marbles:active {
+            transform: translateY(0);
+        }
+        #reset-btn {
+            background: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+            color: white;
+            box-shadow: 0 5px 20px rgba(245, 87, 108, 0.5);
+        }
+        #reset-btn:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 8px 30px rgba(245, 87, 108, 0.7);
+        }
+        #info {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            color: white;
+            text-align: right;
+            z-index: 100;
+        }
+        #marble-count {
+            font-size: 24px;
+            font-weight: bold;
+        }
+        #instructions {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            text-align: center;
+            z-index: 100;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 30px;
+            border-radius: 15px;
+            max-width: 400px;
+        }
+        #instructions h2 {
+            margin-bottom: 15px;
+            color: #ffd700;
+        }
+        #instructions p {
+            margin: 10px 0;
+            line-height: 1.6;
+        }
+        #instructions.hidden {
+            display: none;
+        }
+        .score-pop {
+            position: absolute;
+            font-size: 20px;
+            font-weight: bold;
+            color: #ffd700;
+            pointer-events: none;
+            animation: floatUp 1s ease-out forwards;
+            z-index: 100;
+        }
+        @keyframes floatUp {
+            0% { opacity: 1; transform: translateY(0) scale(1); }
+            100% { opacity: 0; transform: translateY(-50px) scale(1.5); }
+        }
+    </style>
+</head>
+<body>
+    <div id="canvas-container"></div>
+    <div id="ui-overlay">
+        <div id="combo-label">COMBO</div>
+        <div id="combo-counter">0</div>
+    </div>
+    <div id="info">
+        <div id="marble-count">Marbles: 0</div>
+    </div>
+    <div id="controls">
+        <button id="drop-marbles">Drop 20 Marbles</button>
+        <button id="reset-btn">Reset</button>
+    </div>
+    <div id="instructions">
+        <h2>Marble Run Sandbox</h2>
+        <p>Watch marbles cascade through the pinball course!</p>
+        <p>Each collision builds your combo multiplier.</p>
+        <p>Click "Drop 20 Marbles" to start the chaos!</p>
+        <p style="margin-top: 20px; font-size: 12px; opacity: 0.7;">
+            Left-click: Rotate | Right-click: Pan | Scroll: Zoom
+        </p>
+        <p style="margin-top: 15px; font-size: 14px;">
+            Click anywhere to dismiss
+        </p>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script>
+        // ============================================
+        // AUDIO SYSTEM - Web Audio API Collision Sounds
+        // ============================================
+        class AudioSystem {
+            constructor() {
+                this.context = null;
+                this.masterGain = null;
+                this.initialized = false;
+            }
+
+            init() {
+                if (this.initialized) return;
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                this.context = new AudioContext();
+                this.masterGain = this.context.createGain();
+                this.masterGain.gain.value = 0.3;
+                this.masterGain.connect(this.context.destination);
+                this.initialized = true;
+            }
+
+            playCollision(velocity, mass = 1) {
+                if (!this.initialized) this.init();
+                if (this.context.state === 'suspended') this.context.resume();
+
+                const intensity = Math.min(velocity * 0.1, 1);
+                if (intensity < 0.1) return;
+
+                const oscillator = this.context.createOscillator();
+                const gainNode = this.context.createGain();
+                const filter = this.context.createBiquadFilter();
+
+                // Pitch based on velocity and random variation
+                const baseFreq = 200 + Math.random() * 300;
+                oscillator.frequency.value = baseFreq + intensity * 200;
+
+                // Sound type
+                oscillator.type = Math.random() > 0.5 ? 'sine' : 'triangle';
+
+                // Filter for marble-like sound
+                filter.type = 'lowpass';
+                filter.frequency.value = 1000 + intensity * 2000;
+                filter.Q.value = 2;
+
+                // Envelope
+                const now = this.context.currentTime;
+                const duration = 0.1 + intensity * 0.2;
+                gainNode.gain.setValueAtTime(0, now);
+                gainNode.gain.linearRampToValueAtTime(intensity * 0.5, now + 0.02);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, now + duration);
+
+                // Connect nodes
+                oscillator.connect(filter);
+                filter.connect(gainNode);
+                gainNode.connect(this.masterGain);
+
+                oscillator.start(now);
+                oscillator.stop(now + duration);
+            }
+
+            playComboMultiplier(combo) {
+                if (!this.initialized) this.init();
+                if (this.context.state === 'suspended') this.context.resume();
+
+                const now = this.context.currentTime;
+                const baseFreq = 440 * Math.pow(2, (combo % 12) / 12);
+
+                for (let i = 0; i < Math.min(combo, 10); i++) {
+                    const oscillator = this.context.createOscillator();
+                    const gainNode = this.context.createGain();
+
+                    oscillator.frequency.value = baseFreq * Math.pow(1.05, i);
+                    oscillator.type = 'sine';
+
+                    const startTime = now + i * 0.05;
+                    gainNode.gain.setValueAtTime(0, startTime);
+                    gainNode.gain.linearRampToValueAtTime(0.3, startTime + 0.02);
+                    gainNode.gain.exponentialRampToValueAtTime(0.01, startTime + 0.3);
+
+                    oscillator.connect(gainNode);
+                    gainNode.connect(this.masterGain);
+
+                    oscillator.start(startTime);
+                    oscillator.stop(startTime + 0.35);
+                }
+            }
+
+            playDrop() {
+                if (!this.initialized) this.init();
+                if (this.context.state === 'suspended') this.context.resume();
+
+                const oscillator = this.context.createOscillator();
+                const gainNode = this.context.createGain();
+
+                oscillator.frequency.value = 150;
+                oscillator.type = 'sine';
+
+                const now = this.context.currentTime;
+                gainNode.gain.setValueAtTime(0.3, now);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+
+                oscillator.connect(gainNode);
+                gainNode.connect(this.masterGain);
+
+                oscillator.start(now);
+                oscillator.stop(now + 0.3);
+            }
+        }
+
+        // ============================================
+        // PHYSICS ENGINE - Simple Verlet Integration
+        // ============================================
+        class PhysicsWorld {
+            constructor() {
+                this.bodies = [];
+                this.colliders = [];
+                this.gravity = { x: 0, y: -9.8, z: 0 };
+                this.friction = 0.98;
+                this.bounce = 0.7;
+            }
+
+            addBody(body) {
+                this.bodies.push(body);
+            }
+
+            addCollider(collider) {
+                this.colliders.push(collider);
+            }
+
+            update(dt) {
+                const maxDt = 0.02;
+                const steps = Math.ceil(dt / maxDt);
+                const subDt = dt / steps;
+
+                for (let step = 0; step < steps; step++) {
+                    this.updateBodies(subDt);
+                    this.checkCollisions();
+                }
+            }
+
+            updateBodies(dt) {
+                for (const body of this.bodies) {
+                    if (body.active) {
+                        // Apply gravity
+                        body.vx += this.gravity.x * dt;
+                        body.vy += this.gravity.y * dt;
+                        body.vz += this.gravity.z * dt;
+
+                        // Apply velocity
+                        body.x += body.vx * dt;
+                        body.y += body.vy * dt;
+                        body.z += body.vz * dt;
+
+                        // Apply friction
+                        body.vx *= this.friction;
+                        body.vy *= this.friction;
+                        body.vz *= this.friction;
+
+                        // Boundary constraints
+                        this.constrainBody(body);
+                    }
+                }
+            }
+
+            constrainBody(body) {
+                const margin = body.radius;
+
+                // Floor
+                if (body.y < margin) {
+                    body.y = margin;
+                    body.vy *= -this.bounce;
+                }
+
+                // Ceiling
+                if (body.y > 20 - margin) {
+                    body.y = 20 - margin;
+                    body.vy *= -this.bounce;
+                }
+
+                // Side walls
+                if (body.x < -15 + margin) {
+                    body.x = -15 + margin;
+                    body.vx *= -this.bounce;
+                }
+                if (body.x > 15 - margin) {
+                    body.x = 15 - margin;
+                    body.vx *= -this.bounce;
+                }
+
+                // Front/back walls
+                if (body.z < -10 + margin) {
+                    body.z = -10 + margin;
+                    body.vz *= -this.bounce;
+                }
+                if (body.z > 10 - margin) {
+                    body.z = 10 - margin;
+                    body.vz *= -this.bounce;
+                }
+            }
+
+            checkCollisions() {
+                // Body vs collider collisions
+                for (const body of this.bodies) {
+                    if (!body.active) continue;
+
+                    for (const collider of this.colliders) {
+                        if (collider.active) {
+                            this.checkBodyCollider(body, collider);
+                        }
+                    }
+                }
+
+                // Body vs body collisions
+                for (let i = 0; i < this.bodies.length; i++) {
+                    for (let j = i + 1; j < this.bodies.length; j++) {
+                        const b1 = this.bodies[i];
+                        const b2 = this.bodies[j];
+                        if (b1.active && b2.active) {
+                            this.checkBodyBody(b1, b2);
+                        }
+                    }
+                }
+            }
+
+            checkBodyCollider(body, collider) {
+                const dx = body.x - collider.x;
+                const dy = body.y - collider.y;
+                const dz = body.z - collider.z;
+                const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                const minDist = body.radius + collider.radius;
+
+                if (dist < minDist && dist > 0) {
+                    // Collision detected
+                    const nx = dx / dist;
+                    const ny = dy / dist;
+                    const nz = dz / dist;
+
+                    // Separate bodies
+                    const overlap = minDist - dist;
+                    body.x += nx * overlap;
+                    body.y += ny * overlap;
+                    body.z += nz * overlap;
+
+                    // Reflect velocity
+                    const vDotN = body.vx * nx + body.vy * ny + body.vz * nz;
+                    body.vx -= 2 * vDotN * nx * this.bounce;
+                    body.vy -= 2 * vDotN * ny * this.bounce;
+                    body.vz -= 2 * vDotN * nz * this.bounce;
+
+                    // Add some randomness
+                    body.vx += (Math.random() - 0.5) * 0.5;
+                    body.vz += (Math.random() - 0.5) * 0.5;
+
+                    body.onCollision(Math.sqrt(body.vx * body.vx + body.vy * body.vy + body.vz * body.vz));
+                }
+            }
+
+            checkBodyBody(b1, b2) {
+                const dx = b2.x - b1.x;
+                const dy = b2.y - b1.y;
+                const dz = b2.z - b1.z;
+                const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+                const minDist = b1.radius + b2.radius;
+
+                if (dist < minDist && dist > 0) {
+                    const nx = dx / dist;
+                    const ny = dy / dist;
+                    const nz = dz / dist;
+
+                    // Separate
+                    const overlap = (minDist - dist) / 2;
+                    b1.x -= nx * overlap;
+                    b1.y -= ny * overlap;
+                    b1.z -= nz * overlap;
+                    b2.x += nx * overlap;
+                    b2.y += ny * overlap;
+                    b2.z += nz * overlap;
+
+                    // Elastic collision
+                    const dvx = b1.vx - b2.vx;
+                    const dvy = b1.vy - b2.vy;
+                    const dvz = b1.vz - b2.vz;
+                    const vDotN = dvx * nx + dvy * ny + dvz * nz;
+
+                    if (vDotN > 0) {
+                        const impulse = vDotN * this.bounce;
+                        b1.vx -= impulse * nx;
+                        b1.vy -= impulse * ny;
+                        b1.vz -= impulse * nz;
+                        b2.vx += impulse * nx;
+                        b2.vy += impulse * ny;
+                        b2.vz += impulse * nz;
+
+                        b1.onCollision(Math.sqrt(b1.vx * b1.vx + b1.vy * b1.vy + b1.vz * b1.vz));
+                        b2.onCollision(Math.sqrt(b2.vx * b2.vx + b2.vy * b2.vy + b2.vz * b2.vz));
+                    }
+                }
+            }
+
+            clear() {
+                this.bodies = [];
+            }
+        }
+
+        // ============================================
+        // MARBLE CLASS
+        // ============================================
+        class Marble {
+            constructor(scene, physicsWorld, audioSystem, x, y, z, color) {
+                this.scene = scene;
+                this.physicsWorld = physicsWorld;
+                this.audioSystem = audioSystem;
+                this.active = true;
+
+                // Physics properties
+                this.x = x;
+                this.y = y;
+                this.z = z;
+                this.vx = (Math.random() - 0.5) * 2;
+                this.vy = 0;
+                this.vz = (Math.random() - 0.5) * 2;
+                this.radius = 0.3;
+                this.mass = 1;
+
+                // Visual
+                const geometry = new THREE.SphereGeometry(this.radius, 32, 32);
+                const material = new THREE.MeshPhongMaterial({
+                    color: color,
+                    shininess: 100,
+                    specular: 0x444444
+                });
+                this.mesh = new THREE.Mesh(geometry, material);
+                this.mesh.position.set(x, y, z);
+                scene.add(this.mesh);
+
+                // Trail
+                this.trailPositions = [];
+                this.trailLength = 20;
+                this.trailGeometry = new THREE.BufferGeometry();
+                this.trailMaterial = new THREE.LineBasicMaterial({
+                    color: color,
+                    opacity: 0.5,
+                    transparent: true
+                });
+                this.trailLine = null;
+
+                physicsWorld.addBody(this);
+            }
+
+            onCollision(velocity) {
+                this.audioSystem.playCollision(velocity, this.mass);
+            }
+
+            update() {
+                if (!this.active) return;
+
+                // Update mesh position
+                this.mesh.position.set(this.x, this.y, this.z);
+
+                // Update trail
+                this.trailPositions.push(this.x, this.y, this.z);
+                if (this.trailPositions.length > this.trailLength * 3) {
+                    this.trailPositions.splice(0, 3);
+                }
+
+                if (this.trailLine) {
+                    this.scene.remove(this.trailLine);
+                }
+
+                if (this.trailPositions.length >= 6) {
+                    const positions = new Float32Array(this.trailPositions);
+                    this.trailGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                    this.trailLine = new THREE.Line(this.trailGeometry, this.trailMaterial);
+                    this.scene.add(this.trailLine);
+                }
+
+                // Deactivate if stopped
+                const speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy + this.vz * this.vz);
+                if (speed < 0.1 && this.y < 0.5) {
+                    this.active = false;
+                }
+            }
+
+            dispose() {
+                this.active = false;
+                if (this.trailLine) this.scene.remove(this.trailLine);
+                this.mesh.geometry.dispose();
+                this.mesh.material.dispose();
+                this.scene.remove(this.mesh);
+            }
+        }
+
+        // ============================================
+        // PINBALL OBSTACLES
+        // ============================================
+        class Obstacle {
+            constructor(scene, physicsWorld, x, y, z, radius, color) {
+                this.x = x;
+                this.y = y;
+                this.z = z;
+                this.radius = radius;
+                this.active = true;
+
+                // Visual
+                const geometry = new THREE.SphereGeometry(radius, 32, 32);
+                const material = new THREE.MeshPhongMaterial({
+                    color: color,
+                    shininess: 80,
+                    emissive: color,
+                    emissiveIntensity: 0.2
+                });
+                this.mesh = new THREE.Mesh(geometry, material);
+                this.mesh.position.set(x, y, z);
+                scene.add(this.mesh);
+
+                physicsWorld.addCollider(this);
+            }
+
+            dispose() {
+                this.mesh.geometry.dispose();
+                this.mesh.material.dispose();
+                this.scene.remove(this.mesh);
+            }
+        }
+
+        // ============================================
+        // MAIN GAME CLASS
+        // ============================================
+        class MarbleRun {
+            constructor() {
+                this.container = document.getElementById('canvas-container');
+                this.audioSystem = new AudioSystem();
+                this.physicsWorld = new PhysicsWorld();
+
+                this.marbles = [];
+                this.obstacles = [];
+                this.combo = 0;
+                this.maxCombo = 0;
+                this.comboTimer = null;
+
+                this.initThree();
+                this.createCourse();
+                this.setupControls();
+                this.setupUI();
+                this.animate();
+
+                // Hide instructions on click
+                document.getElementById('instructions').addEventListener('click', () => {
+                    document.getElementById('instructions').classList.add('hidden');
+                });
+            }
+
+            initThree() {
+                // Scene
+                this.scene = new THREE.Scene();
+                this.scene.background = new THREE.Color(0x1a1a2e);
+
+                // Camera
+                this.camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+                this.camera.position.set(0, 15, 25);
+                this.camera.lookAt(0, 0, 0);
+
+                // Renderer
+                this.renderer = new THREE.WebGLRenderer({ antialias: true });
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+                this.renderer.shadowMap.enabled = true;
+                this.container.appendChild(this.renderer.domElement);
+
+                // Lights
+                const ambientLight = new THREE.AmbientLight(0x404040, 0.5);
+                this.scene.add(ambientLight);
+
+                const mainLight = new THREE.DirectionalLight(0xffffff, 1);
+                mainLight.position.set(10, 20, 10);
+                mainLight.castShadow = true;
+                mainLight.shadow.mapSize.width = 2048;
+                mainLight.shadow.mapSize.height = 2048;
+                this.scene.add(mainLight);
+
+                const fillLight = new THREE.DirectionalLight(0xffd700, 0.3);
+                fillLight.position.set(-10, 10, -10);
+                this.scene.add(fillLight);
+
+                // Floor
+                const floorGeometry = new THREE.PlaneGeometry(40, 30);
+                const floorMaterial = new THREE.MeshPhongMaterial({
+                    color: 0x2a2a4e,
+                    shininess: 50
+                });
+                const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+                floor.rotation.x = -Math.PI / 2;
+                floor.position.y = -0.5;
+                floor.receiveShadow = true;
+                this.scene.add(floor);
+
+                // Walls
+                this.createWalls();
+
+                // Camera controls
+                this.cameraAngle = 0;
+                this.cameraHeight = 15;
+                this.cameraDistance = 25;
+                this.isDragging = false;
+                this.isPanning = false;
+                this.lastMouseX = 0;
+                this.lastMouseY = 0;
+
+                // Window resize
+                window.addEventListener('resize', () => this.onResize());
+            }
+
+            createWalls() {
+                const wallMaterial = new THREE.MeshPhongMaterial({ color: 0x3a3a5e });
+
+                const createWall = (x, y, z, width, height, depth) => {
+                    const geometry = new THREE.BoxGeometry(width, height, depth);
+                    const wall = new THREE.Mesh(geometry, wallMaterial);
+                    wall.position.set(x, y, z);
+                    wall.receiveShadow = true;
+                    this.scene.add(wall);
+                };
+
+                // Back wall
+                createWall(0, 5, -10, 30, 10, 1);
+                // Front wall
+                createWall(0, 5, 10, 30, 10, 1);
+                // Left wall
+                createWall(-15, 5, 0, 1, 10, 20);
+                // Right wall
+                createWall(15, 5, 0, 1, 10, 20);
+            }
+
+            createCourse() {
+                // Create pinball-style obstacles in a pattern
+                const colors = [0xff6b6b, 0x4ecdc4, 0x45b7d1, 0x96ceb4, 0xffeaa7, 0xdfe6e9];
+
+                // Multiple rows of bumpers
+                for (let row = 0; row < 5; row++) {
+                    const y = 8 - row * 1.5;
+                    const cols = 3 + row;
+
+                    for (let col = 0; col < cols; col++) {
+                        const xOffset = ((col - (cols - 1) / 2) * 4);
+                        const x = xOffset + (row % 2) * 2;
+                        const z = (Math.random() - 0.5) * 10;
+                        const color = colors[(row + col) % colors.length];
+                        const radius = 0.5 + Math.random() * 0.3;
+
+                        const obstacle = new Obstacle(this.scene, this.physicsWorld, x, y, z, radius, color);
+                        this.obstacles.push(obstacle);
+                    }
+                }
+
+                // Funnel at the bottom
+                for (let i = 0; i < 8; i++) {
+                    const angle = (i / 8) * Math.PI * 2;
+                    const x = Math.cos(angle) * 3;
+                    const z = Math.sin(angle) * 3;
+                    const obstacle = new Obstacle(this.scene, this.physicsWorld, x, -0.2, z, 0.4, 0xff6b6b);
+                    this.obstacles.push(obstacle);
+                }
+            }
+
+            setupControls() {
+                const canvas = this.renderer.domElement;
+
+                canvas.addEventListener('mousedown', (e) => {
+                    if (e.button === 0) {
+                        this.isDragging = true;
+                    } else if (e.button === 2) {
+                        this.isPanning = true;
+                    }
+                    this.lastMouseX = e.clientX;
+                    this.lastMouseY = e.clientY;
+                });
+
+                canvas.addEventListener('mousemove', (e) => {
+                    const dx = e.clientX - this.lastMouseX;
+                    const dy = e.clientY - this.lastMouseY;
+
+                    if (this.isDragging) {
+                        this.cameraAngle += dx * 0.01;
+                        this.cameraHeight += dy * 0.02;
+                        this.cameraHeight = Math.max(5, Math.min(30, this.cameraHeight));
+                    }
+
+                    if (this.isPanning) {
+                        // Simple pan implementation
+                    }
+
+                    this.lastMouseX = e.clientX;
+                    this.lastMouseY = e.clientY;
+                });
+
+                canvas.addEventListener('mouseup', () => {
+                    this.isDragging = false;
+                    this.isPanning = false;
+                });
+
+                canvas.addEventListener('wheel', (e) => {
+                    this.cameraDistance += e.deltaY * 0.01;
+                    this.cameraDistance = Math.max(10, Math.min(50, this.cameraDistance));
+                });
+
+                canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+            }
+
+            setupUI() {
+                document.getElementById('drop-marbles').addEventListener('click', () => {
+                    this.dropMarbles(20);
+                });
+
+                document.getElementById('reset-btn').addEventListener('click', () => {
+                    this.reset();
+                });
+            }
+
+            dropMarbles(count) {
+                this.audioSystem.playDrop();
+
+                const colors = [0xff6b6b, 0x4ecdc4, 0x45b7d1, 0x96ceb4, 0xffeaa7, 0xdfe6e9, 0xfd79a8, 0xa29bfe];
+
+                for (let i = 0; i < count; i++) {
+                    setTimeout(() => {
+                        const x = (Math.random() - 0.5) * 4;
+                        const y = 12 + Math.random() * 3;
+                        const z = (Math.random() - 0.5) * 4;
+                        const color = colors[Math.floor(Math.random() * colors.length)];
+
+                        const marble = new Marble(this.scene, this.physicsWorld, this.audioSystem, x, y, z, color);
+                        this.marbles.push(marble);
+                    }, i * 50);
+                }
+
+                this.updateMarbleCount();
+            }
+
+            updateMarbleCount() {
+                const activeCount = this.marbles.filter(m => m.active).length;
+                document.getElementById('marble-count').textContent = `Marbles: ${activeCount}`;
+            }
+
+            updateCombo() {
+                const comboEl = document.getElementById('combo-counter');
+                comboEl.textContent = this.combo;
+
+                // Pulse effect
+                comboEl.classList.remove('pulse');
+                void comboEl.offsetWidth; // Trigger reflow
+                comboEl.classList.add('pulse');
+
+                if (this.combo > this.maxCombo) {
+                    this.maxCombo = this.combo;
+                }
+
+                // Clear existing timer
+                if (this.comboTimer) {
+                    clearTimeout(this.comboTimer);
+                }
+
+                // Reset combo after 1 second of no collisions
+                this.comboTimer = setTimeout(() => {
+                    if (this.combo > 0) {
+                        this.combo = 0;
+                        this.updateCombo();
+                    }
+                }, 1000);
+            }
+
+            incrementCombo() {
+                this.combo++;
+                this.updateCombo();
+
+                // Play combo sound at milestones
+                if (this.combo % 5 === 0) {
+                    this.audioSystem.playComboMultiplier(this.combo);
+                }
+            }
+
+            reset() {
+                // Remove all marbles
+                for (const marble of this.marbles) {
+                    marble.dispose();
+                }
+                this.marbles = [];
+
+                // Reset combo
+                this.combo = 0;
+                this.maxCombo = 0;
+                this.updateCombo();
+
+                this.updateMarbleCount();
+            }
+
+            updateCamera() {
+                const x = Math.sin(this.cameraAngle) * this.cameraDistance;
+                const z = Math.cos(this.cameraAngle) * this.cameraDistance;
+
+                this.camera.position.set(x, this.cameraHeight, z);
+                this.camera.lookAt(0, 0, 0);
+            }
+
+            animate() {
+                requestAnimationFrame(() => this.animate());
+
+                const delta = 0.016;
+
+                // Update physics
+                this.physicsWorld.update(delta);
+
+                // Update marbles and track collisions
+                for (const marble of this.marbles) {
+                    const oldVx = marble.vx;
+                    const oldVy = marble.vy;
+                    const oldVz = marble.vz;
+
+                    marble.update();
+
+                    // Check if collision happened (velocity changed significantly)
+                    const oldSpeed = Math.sqrt(oldVx * oldVx + oldVy * oldVy + oldVz * oldVz);
+                    const newSpeed = Math.sqrt(marble.vx * marble.vx + marble.vy * marble.vy + marble.vz * marble.vz);
+
+                    if (Math.abs(newSpeed - oldSpeed) > 0.5 && marble.active) {
+                        this.incrementCombo();
+                    }
+                }
+
+                // Update camera
+                this.updateCamera();
+
+                // Render
+                this.renderer.render(this.scene, this.camera);
+
+                // Periodic marble count update
+                if (Math.random() < 0.1) {
+                    this.updateMarbleCount();
+                }
+            }
+
+            onResize() {
+                this.camera.aspect = window.innerWidth / window.innerHeight;
+                this.camera.updateProjectionMatrix();
+                this.renderer.setSize(window.innerWidth, window.innerHeight);
+            }
+        }
+
+        // Initialize the game when page loads
+        window.addEventListener('load', () => {
+            new MarbleRun();
+        });
+    </script>
+</body>
+</html>

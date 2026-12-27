@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Black Hole Simulation</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: Arial, sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        #ui {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: rgba(0, 0, 0, 0.5);
+            color: white;
+            padding: 10px;
+            border-radius: 5px;
+            font-size: 14px;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="glCanvas"></canvas>
+    <div id="ui">
+        <div>Distance: <span id="distance">12</span></div>
+        <div>FPS: <span id="fps">0</span></div>
+        <div>Keys: D (Disc), G (Grid), P (Probe)</div>
+    </div>
+    <script>
+        // Main simulation code will go here
+        const canvas = document.getElementById('glCanvas');
+        const gl = canvas.getContext('webgl2');
+        
+        if (!gl) {
+            alert('WebGL2 not supported in your browser!');
+            throw new Error('WebGL2 not supported');
+        }
+        
+        // Set canvas size
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        
+        // Camera parameters
+        let camera = {
+            r: 12,
+            elevation: 8,
+            angle: 0,
+            drift: { active: false, timer: 0 }
+        };
+        
+        // Simulation state
+        let state = {
+            discVisible: true,
+            gridVisible: false,
+            probeActive: false,
+            probe: { r: 12, time: 0, farTime: 0, color: [1, 1, 1] }
+        };
+        
+        // UI elements
+        const distanceSpan = document.getElementById('distance');
+        const fpsSpan = document.getElementById('fps');
+        const uiDiv = document.getElementById('ui');
+        
+        // Add probe clocks to UI
+        const probeClocks = document.createElement('div');
+        probeClocks.innerHTML = `
+            <div>Probe Time: <span id="probeTime">0</span></div>
+            <div>Far Time: <span id="farTime">0</span></div>
+        `;
+        uiDiv.appendChild(probeClocks);
+        const probeTimeSpan = document.getElementById('probeTime');
+        const farTimeSpan = document.getElementById('farTime');
+        
+        // Initialize WebGL
+        function initWebGL() {
+            gl.clearColor(0.0, 0.0, 0.0, 1.0);
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            gl.viewport(0, 0, canvas.width, canvas.height);
+        }
+        
+        // Schwarzschild black hole physics
+        const hole = {
+            deflection: function(b) {
+                // Calculate deflection angle for a light ray with impact parameter b
+                if (b < 2 * Math.sqrt(3)) {
+                    return null; // Ray falls in
+                }
+                return 4 / b;
+            },
+            
+            orbit: function(r) {
+                // Calculate orbital period and clock rate
+                const period = 2 * Math.PI * Math.sqrt(r * r * r / (r - 2));
+                const clock = Math.sqrt(1 - 2 / r);
+                return { period, clock };
+            },
+            
+            fall: function(r0) {
+                // Calculate proper time to fall from r0 to horizon
+                return (Math.PI / 2) * r0 * Math.sqrt(r0 / 2);
+            },
+            
+            view: function({ r, elevation, disc }) {
+                // Set camera and draw a frame
+                const prevR = camera.r;
+                const prevElevation = camera.elevation;
+                const prevDisc = state.discVisible;
+                
+                camera.r = r;
+                camera.elevation = elevation;
+                state.discVisible = disc;
+                camera.drift.active = false;
+                
+                // Draw a frame
+                gl.useProgram(shaderProgram);
+                const theta = camera.angle;
+                const phi = camera.elevation * Math.PI / 180.0;
+                const cameraPos = [
+                    r * Math.sin(phi) * Math.cos(theta),
+                    r * Math.cos(phi),
+                    r * Math.sin(phi) * Math.sin(theta)
+                ];
+                gl.uniform3fv(gl.getUniformLocation(shaderProgram, 'uCameraPos'), cameraPos);
+                gl.uniform1i(gl.getUniformLocation(shaderProgram, 'uDiscVisible'), state.discVisible);
+                gl.uniform1i(gl.getUniformLocation(shaderProgram, 'uGridVisible'), state.gridVisible);
+                gl.drawArrays(gl.TRIANGLES, 0, 6);
+                
+                // Calculate vertical field of view
+                const fov = 2 * Math.atan(1 / r) * 180 / Math.PI;
+                
+                // Restore previous state
+                camera.r = prevR;
+                camera.elevation = prevElevation;
+                state.discVisible = prevDisc;
+                
+                return fov;
+            }
+        };
+        
+        window.hole = hole;
+        
+        // WebGL shaders
+        const vertexShaderSource = `#version 300 es
+        in vec2 aPosition;
+        void main() {
+            gl_Position = vec4(aPosition, 0.0, 1.0);
+        }
+        `;
+        
+        const fragmentShaderSource = `#version 300 es
+        precision highp float;
+        out vec4 fragColor;
+        uniform vec2 uResolution;
+        uniform float uTime;
+        uniform vec3 uCameraPos;
+        uniform bool uDiscVisible;
+        uniform bool uGridVisible;
+        uniform vec3 uProbePos;
+        uniform bool uProbeActive;
+        
+        // Constants
+        const float M = 1.0;
+        const float Rs = 2.0 * M;
+        
+        // Schwarzschild black hole functions
+        float deflection(float b) {
+            if (b < Rs * sqrt(3.0)) {
+                return -1.0; // Ray falls in
+            }
+            return 4.0 * M / b;
+        }
+        
+        // Star background with galaxy band
+        vec3 starBackground(vec3 rd) {
+            vec2 uv = rd.xy / rd.z;
+            
+            // Galaxy band
+            float galaxy = smoothstep(0.4, 0.6, abs(sin(uv.y * 10.0)));
+            vec3 galaxyColor = mix(vec3(0.1, 0.1, 0.2), vec3(0.5, 0.3, 0.1), galaxy);
+            
+            // Stars
+            float star1 = sin(uv.x * 100.0) * sin(uv.y * 100.0);
+            float star2 = sin(uv.x * 150.0) * sin(uv.y * 150.0);
+            vec3 stars = mix(galaxyColor, vec3(1.0), star1 * star2);
+            
+            return stars;
+        }
+        
+        // Accretion disc
+        vec3 accretionDisc(vec3 ro, vec3 rd) {
+            // Check if ray intersects disc plane (y=0)
+            if (abs(rd.y) < 0.001) return vec3(0.0);
+            float t = -ro.y / rd.y;
+            if (t < 0.0) return vec3(0.0);
+            
+            vec3 pos = ro + t * rd;
+            float r = length(pos.xz);
+            
+            // Disc properties
+            if (r < 6.0 || r > 20.0) return vec3(0.0);
+            
+            // Temperature and color based on radius
+            float temp = smoothstep(6.0, 20.0, r);
+            vec3 color = mix(vec3(0.1, 0.2, 1.0), vec3(1.0, 0.5, 0.1), temp);
+            
+            // Doppler effect based on velocity
+            float v = sqrt(M / (r * r * (r - Rs)));
+            float doppler = 1.0 + dot(normalize(pos.xz), normalize(-rd.xz)) * v;
+            color *= doppler;
+            
+            return color;
+        }
+        
+        // Light path grid
+        vec3 lightGrid(vec3 ro, vec3 rd) {
+            float b = length(cross(ro, rd));
+            if (b < 2.0 || b > 20.0) return vec3(0.0);
+            
+            float defl = deflection(b);
+            if (defl < 0.0) return vec3(1.0, 0.0, 0.0); // Captured ray
+            
+            return vec3(0.0, 1.0, 0.0); // Escaped ray
+        }
+        
+        // Probe
+        vec3 probe(vec3 ro, vec3 rd) {
+            if (!uProbeActive) return vec3(0.0);
+            
+            // Check if ray intersects probe (simplified)
+            float probeSize = 0.2;
+            
+            float distToProbe = distance(ro, uProbePos);
+            float t = distToProbe / dot(rd, normalize(uProbePos - ro));
+            if (t > 0.0) {
+                vec3 intersection = ro + rd * t;
+                float dist = distance(intersection, uProbePos);
+                if (dist < probeSize) {
+                    // Redshift effect
+                    float r = length(uProbePos);
+                    float redshift = sqrt(1.0 - 2.0 / r);
+                    return vec3(1.0, redshift, redshift * redshift);
+                }
+            }
+            
+            return vec3(0.0);
+        }
+        
+        vec3 traceLight(vec3 ro, vec3 rd) {
+            float b = length(cross(ro, rd));
+            float defl = deflection(b);
+            
+            if (defl < 0.0) {
+                return vec3(0.0); // Black hole shadow
+            }
+            
+            vec3 col = starBackground(rd);
+            
+            if (uDiscVisible) {
+                col += accretionDisc(ro, rd);
+            }
+            
+            if (uGridVisible) {
+                col += lightGrid(ro, rd) * 0.5;
+            }
+            
+            // Add probe (simplified)
+            col += probe(ro, rd);
+            
+            return col;
+        }
+        
+        void main() {
+            vec2 uv = gl_FragCoord.xy / uResolution.xy;
+            uv -= 0.5;
+            uv.x *= uResolution.x / uResolution.y;
+            
+            // Camera ray
+            vec3 ro = uCameraPos;
+            vec3 rd = normalize(vec3(uv, -1.0));
+            
+            // Trace light
+            vec3 col = traceLight(ro, rd);
+            
+            fragColor = vec4(col, 1.0);
+        }
+        `;
+        
+        // Compile shaders
+        const vertexShader = gl.createShader(gl.VERTEX_SHADER);
+        gl.shaderSource(vertexShader, vertexShaderSource);
+        gl.compileShader(vertexShader);
+        
+        const fragmentShader = gl.createShader(gl.FRAGMENT_SHADER);
+        gl.shaderSource(fragmentShader, fragmentShaderSource);
+        gl.compileShader(fragmentShader);
+        
+        const shaderProgram = gl.createProgram();
+        gl.attachShader(shaderProgram, vertexShader);
+        gl.attachShader(shaderProgram, fragmentShader);
+        gl.linkProgram(shaderProgram);
+        
+        if (!gl.getProgramParameter(shaderProgram, gl.LINK_STATUS)) {
+            console.error('Shader program linking error:', gl.getProgramInfoLog(shaderProgram));
+        }
+        
+        // Set up buffer
+        const vertices = new Float32Array([
+            -1, -1, 1, -1, -1, 1,
+            -1, 1, 1, -1, 1, 1
+        ]);
+        
+        const vertexBuffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, vertexBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+        
+        const positionAttributeLocation = gl.getAttribLocation(shaderProgram, 'aPosition');
+        gl.enableVertexAttribArray(positionAttributeLocation);
+        gl.vertexAttribPointer(positionAttributeLocation, 2, gl.FLOAT, false, 0, 0);
+        
+        // Get uniform locations
+        const uProbePosLoc = gl.getUniformLocation(shaderProgram, 'uProbePos');
+        const uProbeActiveLoc = gl.getUniformLocation(shaderProgram, 'uProbeActive');
+        
+        // Render loop
+        let lastTime = 0;
+        let frameCount = 0;
+        let fps = 0;
+        
+        function render(time) {
+            // Calculate FPS
+            frameCount++;
+            if (time - lastTime >= 1000) {
+                fps = frameCount * 1000 / (time - lastTime);
+                fpsSpan.textContent = Math.round(fps);
+                frameCount = 0;
+                lastTime = time;
+            }
+            
+            // Update camera drift
+            if (camera.drift.active) {
+                camera.drift.timer += 0.01;
+                camera.angle += 0.001 * Math.sin(camera.drift.timer * 0.5);
+                camera.elevation += 0.5 * Math.sin(camera.drift.timer * 0.3);
+            }
+            
+            // Update probe
+            if (state.probeActive) {
+                // Proper physics for probe
+                const dr = 0.01;
+                state.probe.r = Math.max(2.0, state.probe.r - dr);
+                state.probe.time += dr / Math.sqrt(2.0 / state.probe.r - 1.0);
+                state.probe.farTime += dr * Math.sqrt(state.probe.r / (state.probe.r - 2.0));
+                
+                // Redshift effect
+                const redshift = Math.sqrt(1.0 - 2.0 / state.probe.r);
+                state.probe.color = [1.0, redshift, redshift * redshift];
+                
+                if (state.probe.r <= 2.0) {
+                    state.probeActive = false;
+                }
+            }
+            
+            // Clear canvas
+            gl.clear(gl.COLOR_BUFFER_BIT);
+            
+            // Use shader program
+            gl.useProgram(shaderProgram);
+            
+            // Set uniforms
+            gl.uniform2f(gl.getUniformLocation(shaderProgram, 'uResolution'), canvas.width, canvas.height);
+            gl.uniform1f(gl.getUniformLocation(shaderProgram, 'uTime'), time * 0.001);
+            
+            // Convert camera position to Cartesian coordinates
+            const theta = camera.angle;
+            const phi = camera.elevation * Math.PI / 180.0;
+            const r = camera.r;
+            const cameraPos = [
+                r * Math.sin(phi) * Math.cos(theta),
+                r * Math.cos(phi),
+                r * Math.sin(phi) * Math.sin(theta)
+            ];
+            gl.uniform3fv(gl.getUniformLocation(shaderProgram, 'uCameraPos'), cameraPos);
+            gl.uniform1i(gl.getUniformLocation(shaderProgram, 'uDiscVisible'), state.discVisible);
+            gl.uniform1i(gl.getUniformLocation(shaderProgram, 'uGridVisible'), state.gridVisible);
+            
+            // Set probe position
+            if (state.probeActive) {
+                const probeTheta = 0; // Fixed angle for simplicity
+                const probePhi = 0;
+                const probePos = [
+                    state.probe.r * Math.sin(probePhi) * Math.cos(probeTheta),
+                    state.probe.r * Math.cos(probePhi),
+                    state.probe.r * Math.sin(probePhi) * Math.sin(probeTheta)
+                ];
+                gl.uniform3fv(uProbePosLoc, probePos);
+                gl.uniform1i(uProbeActiveLoc, 1);
+            } else {
+                gl.uniform1i(uProbeActiveLoc, 0);
+            }
+            
+            // Draw full screen quad
+            gl.drawArrays(gl.TRIANGLES, 0, 6);
+            
+            // Update UI
+            distanceSpan.textContent = camera.r.toFixed(1);
+            if (state.probeActive) {
+                probeTimeSpan.textContent = state.probe.time.toFixed(2);
+                farTimeSpan.textContent = state.probe.farTime.toFixed(2);
+            } else {
+                probeTimeSpan.textContent = '0';
+                farTimeSpan.textContent = '0';
+            }
+            
+            requestAnimationFrame(render);
+        }
+        
+        // Placeholder drawing functions
+        function drawBlackHole() {
+            // Draw black hole (placeholder)
+        }
+        
+        function drawDisc() {
+            // Draw accretion disc (placeholder)
+        }
+        
+        function drawGrid() {
+            // Draw light path grid (placeholder)
+        }
+        
+        function drawProbe() {
+            // Draw probe (placeholder)
+        }
+        
+        // Event listeners
+        canvas.addEventListener('mousedown', onMouseDown);
+        canvas.addEventListener('mousemove', onMouseMove);
+        canvas.addEventListener('mouseup', onMouseUp);
+        canvas.addEventListener('wheel', onWheel);
+        document.addEventListener('keydown', onKeyDown);
+        
+        let isDragging = false;
+        let lastMouseX = 0;
+        let lastMouseY = 0;
+        
+        function onMouseDown(e) {
+            isDragging = true;
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
+            camera.drift.active = false;
+            camera.drift.timer = 0;
+        }
+        
+        function onMouseMove(e) {
+            if (!isDragging) return;
+            
+            const dx = e.clientX - lastMouseX;
+            const dy = e.clientY - lastMouseY;
+            
+            camera.angle += dx * 0.01;
+            camera.elevation += dy * 0.1;
+            
+            // Limit elevation
+            camera.elevation = Math.max(-80, Math.min(80, camera.elevation));
+            
+            lastMouseX = e.clientX;
+            lastMouseY = e.clientY;
+        }
+        
+        function onMouseUp() {
+            isDragging = false;
+            // Start drift after 5 seconds of inactivity
+            setTimeout(() => {
+                if (!isDragging && !camera.drift.active) {
+                    camera.drift.active = true;
+                }
+            }, 5000);
+        }
+        
+        function onWheel(e) {
+            e.preventDefault();
+            camera.r -= e.deltaY * 0.1;
+            camera.r = Math.max(5, Math.min(60, camera.r));
+            camera.drift.active = false;
+            camera.drift.timer = 0;
+        }
+        
+        function onKeyDown(e) {
+            switch (e.key.toUpperCase()) {
+                case 'D':
+                    state.discVisible = !state.discVisible;
+                    break;
+                case 'G':
+                    state.gridVisible = !state.gridVisible;
+                    break;
+                case 'P':
+                    if (!state.probeActive) {
+                        state.probeActive = true;
+                        state.probe.r = 12;
+                        state.probe.time = 0;
+                        state.probe.farTime = 0;
+                        state.probe.color = [1, 1, 1];
+                    }
+                    break;
+            }
+        }
+        
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            gl.viewport(0, 0, canvas.width, canvas.height);
+        });
+        
+        // Start the simulation
+        initWebGL();
+        render(0);
+    </script>
+</body>
+</html>

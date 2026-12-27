@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Marble Run Pinball Physics Sandbox</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #05070a; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+  #canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; }
+  #ui { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+  #top { pointer-events: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 18px; }
+  h1 { margin: 0; font-size: 17px; letter-spacing: 3px; text-transform: uppercase; color: #8dd3f5; text-shadow: 0 0 12px rgba(141,211,245,0.35); }
+  .bar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button { border: 1px solid #8dd3f5; color: #fff; background: rgba(18, 40, 50, 0.8); padding: 7px 16px; font-size: 13px; cursor: pointer; border-radius: 5px; text-transform: uppercase; letter-spacing: 1.2px; font-weight: 600; backdrop-filter: blur(4px); }
+  button:hover { background: rgba(255,255,255,0.08); }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: 0.45; border-color: #33414f; color: #6b7a85; cursor: not-allowed; }
+  .stats { display: flex; gap: 22px; font-size: 14px; color: #cfe3ee; margin-top: 2px; }
+  .stats b { color: #fff; font-variant-numeric: tabular-nums; margin-left: 6px; }
+  #comboLayer { pointer-events: auto; position: absolute; top: 26px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; }
+  #comboBig { margin: 0; font-size: 60px; font-weight: 900; letter-spacing: 6px; color: #ffd166; text-shadow: 0 0 26px rgba(255,209,102,0.5); white-space: nowrap; transition: transform 0.12s; }
+  #comboSmall { font-size: 12px; text-transform: uppercase; letter-spacing: 2px; color: #8dd3f5; opacity: 0.85; margin-top: 4px; }
+  .hint { pointer-events: auto; position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); font-size: 12px; color: #6e8290; text-align: center; max-width: 430px; line-height: 1.55; }
+  .floater { position: absolute; pointer-events: none; font-weight: 800; font-size: 17px; letter-spacing: 0.5px; transform: translate(-50%, -50%); text-shadow: 0 0 10px rgba(0,0,0,0.9); white-space: nowrap; user-select: none; }
+</style>
+</head>
+<body>
+<div id="canvas"></div>
+<div id="ui">
+  <div id="top">
+    <h1>Marble Run Pinball</h1>
+    <div class="bar">
+      <button id="btnDrop20">&#127865; Drop 20 Marbles</button>
+      <button id="btnDrop1">Drop 1</button>
+      <button id="btnReset">Reset Table</button>
+    </div>
+    <div class="stats">
+      <span>Score <b id="score">0</b></span>
+      <span>Marbles <b id="count">0</b></span>
+      <span id="fps"><b>60</b> fps</span>
+    </div>
+  </div>
+  <div id="comboLayer">
+    <div id="comboBig">&#8212;</div>
+    <div id="comboSmall">combo</div>
+  </div>
+  <div class="hint">Orbit: left drag &#8226; Zoom: scroll &#8226; Click anywhere on the table to drop a marble</div>
+</div>
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ---------------- Web Audio API: synthesized collision sounds ---------------- */
+let audioCtx;
+let noiseBuffer;
+function ensureAudio() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+function makeNoiseBuffer() {
+  const len = audioCtx.sampleRate * 0.06;
+  const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  return buf;
+}
+function playHit(impact) {
+  ensureAudio();
+  if (!noiseBuffer) noiseBuffer = makeNoiseBuffer();
+  const t = audioCtx.currentTime;
+  const pitch = Math.min(2200, Math.max(60, 110 + impact * 700));
+  const vol = Math.min(0.5, 0.06 + impact * 0.5);
+
+  // Tonal "plink"
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(pitch, t);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(35, pitch * 0.3), t + 0.22);
+  gain.gain.setValueAtTime(vol, t);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+  osc.connect(gain); gain.connect(audioCtx.destination);
+  osc.start(t); osc.stop(t + 0.32);
+
+  // Noise impact texture
+  const ns = audioCtx.createBufferSource();
+  const ng = audioCtx.createGain();
+  ns.buffer = noiseBuffer;
+  ng.gain.setValueAtTime(vol * 0.4, t);
+  ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.1);
+  ns.connect(ng); ng.connect(audioCtx.destination);
+  ns.start(t); ns.stop(t + 0.1);
+}
+function playDrain() {
+  ensureAudio();
+  const t = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(110, t);
+  osc.frequency.exponentialRampToValueAtTime(30, t + 0.45);
+  gain.gain.setValueAtTime(0.2, t);
+  gain.gain.linearRampToValueAtTime(0.0001, t + 0.5);
+  osc.connect(gain); gain.connect(audioCtx.destination);
+  osc.start(t); osc.stop(t + 0.55);
+}
+
+/* ---------------- Config ---------------- */
+const GRAVITY = -26;
+const AIR_DRAG = 0.9955;
+const FLOOR_REST = 0.5;
+const FLOOR_FRICTION = 0.94;
+const WALL_REST = 0.55;
+const BUMPER_REST = 0.9;
+const MARBLE_REST = 0.5;
+const SUBSTEPS = 6;
+const TABLE_HALF = 10.6;
+const WALL_H = 2.4;
+const WALL_INSET = 0.35;
+const BUMPER_R = 0.52;
+const MAX_MARBLES = 180;
+const COMBO_WINDOW = 950;
+
+/* ---------------- Three.js scene ---------------- */
+const container = document.getElementById('canvas');
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x05070a, 0.022);
+
+const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 13, 19);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+container.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.6, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.maxPolarAngle = Math.PI / 2 - 0.02;
+controls.minDistance = 6;
+controls.maxDistance = 45;
+controls.update();
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+const mainLight = new THREE.PointLight(0xffffff, 120, 40);
+mainLight.position.set(0, 14, 2);
+mainLight.castShadow = true;
+mainLight.shadow.mapSize.set(2048, 2048);
+scene.add(mainLight);
+scene.add(new THREE.PointLight(0x4fc3f7, 60, 30).setPosition(-12, 6, -12));
+scene.add(new THREE.PointLight(0xffd166, 50, 30).setPosition(12, 5, 12));
+
+// Floor
+const floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(40, 40),
+  new THREE.MeshStandardMaterial({ color: 0x101a22, roughness: 0.9, metalness: 0.1 })
+);
+floor.rotation.x = -Math.PI / 2;
+floor.receiveShadow = true;
+scene.add(floor);
+const grid = new THREE.GridHelper(40, 60, 0x1f2a33, 0x0b1116);
+grid.position.y = 0.01;
+scene.add(grid);
+
+// Walls
+const wallMat = new THREE.MeshStandardMaterial({ color: 0x16212e, roughness: 0.4, metalness: 0.8 });
+function makeWall(w, h, d, x, y, z, rx = 0, ry = 0) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+  m.position.set(x, y, z);
+  m.rotation.set(rx, ry, 0);
+  m.castShadow = true; m.receiveShadow = true;
+  scene.add(m);
+}
+const inset = TABLE_HALF - WALL_INSET;
+makeWall(0.8, WALL_H, TABLE_HALF * 2 + 2, -inset, WALL_H / 2, 0);
+makeWall(0.8, WALL_H, TABLE_HALF * 2 + 2, inset, WALL_H / 2, 0);
+makeWall(TABLE_HALF * 2 + 2, WALL_H, 0.8, 0, WALL_H / 2, -inset);
+makeWall(TABLE_HALF * 2 + 2, WALL_H, 0.8, 0, WALL_H / 2, inset);
+
+// Bumpers
+const bumperGeo = new THREE.CylinderGeometry(BUMPER_R, BUMPER_R, 1.1, 24);
+const bumperMat = new THREE.MeshStandardMaterial({ color: 0xffd166, emissive: 0x2b1800, emissiveIntensity: 0.6, metalness: 0.4, roughness: 0.3 });
+const bumpers = [];
+const bumperPositions = [
+  [-5, 0, -5], [5, 0, -5], [-5, 0, 5], [5, 0, 5],
+  [0, 0, -7.5], [0, 0, 7.5], [-7.5, 0, 0], [7.5, 0, 0],
+  [-3, 0, -2.5], [3, 0, -2.5], [-3, 0, 2.5], [3, 0, 2.5],
+  [-6, 0, 2], [6, 0, -2]
+];
+bumperPositions.forEach(p => {
+  const m = new THREE.Mesh(bumperGeo, bumperMat);
+  m.position.set(p[0], 0.55, p[2]);
+  m.castShadow = true; m.receiveShadow = true;
+  scene.add(m);
+  bumpers.push({ mesh: m, x: p[0], z: p[2], r: BUMPER_R, flash: 0 });
+});
+
+// Holes (visual drain zones at corners)
+const holeGeo = new THREE.RingGeometry(0.9, 1.25, 32);
+const holeMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+[[-9, -9], [9, -9], [-9, 9], [9, 9]].forEach(p => {
+  const h = new THREE.Mesh(holeGeo, holeMat);
+  h.position.set(p[0], 0.06, p[1]);
+  h.rotation.x = -Math.PI / 2;
+  scene.add(h);
+});
+
+/* ---------------- Marbles ---------------- */
+const marbles = [];
+const marbleGeo = new THREE.SphereGeometry(0.27, 22, 22);
+function spawnMarble(x, y, z, vx, vy, vz) {
+  if (marbles.length >= MAX_MARBLES) {
+    const old = marbles.shift();
+    if (old) { scene.remove(old.mesh); old.mesh.geometry.dispose(); old.mesh.material.dispose(); }
+  }
+  const mat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color().setHSL(Math.random(), 0.6, 0.55),
+    metalness: 0.75, roughness: 0.18
+  });
+  const mesh = new THREE.Mesh(marbleGeo, mat);
+  mesh.castShadow = true;
+  mesh.position.set(x, y, z);
+  scene.add(mesh);
+  marbles.push({
+    mesh, radius: 0.27,
+    velocity: new THREE.Vector3(vx || 0, vy || 0, vz || 0),
+    active: true, sleeping: false, age: 0
+  });
+  updateUI();
+}
+function dropCount(n) {
+  for (let i = 0; i < n; i++) {
+    const x = (Math.random() - 0.5) * 12;
+    const z = (Math.random() - 0.5) * 12;
+    spawnMarble(x, 9 + Math.random() * 4, z, (Math.random() - 0.5) * 0.5, 0, (Math.random() - 0.5) * 0.5);
+  }
+}
+function retireMarble(m) {
+  if (!m.active) return;
+  m.active = false;
+}
+
+document.getElementById('btnDrop20').onclick = () => dropCount(20);
+document.getElementById('btnDrop1').onclick = () => dropCount(1);
+document.getElementById('btnReset').onclick = () => {
+  ensureAudio();
+  marbles.forEach(m => { scene.remove(m.mesh); m.mesh.geometry.dispose(); m.mesh.material.dispose(); });
+  marbles.length = 0;
+  score = 0; combo = 0;
+  updateUI(); updateCombo();
+};
+
+/* Click on the table to drop a single marble */
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+const hitPoint = new THREE.Vector3();
+document.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('button')) return;
+  ensureAudio();
+  mouse.x = (e.clientX / window.innerWidth) * 2 - 1;
+  mouse.y = -(e.clientY / window.innerHeight) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+  if (raycaster.ray.intersectPlane(plane, hitPoint)) {
+    if (Math.abs(hitPoint.x) < TABLE_HALF && Math.abs(hitPoint.z) < TABLE_HALF) {
+      spawnMarble(hitPoint.x, 5, hitPoint.z, (Math.random() - 0.5) * 1, 0.5, (Math.random() - 0.5) * 1);
+    }
+  }
+});
+
+/* ---------------- Score / combo ---------------- */
+let score = 0;
+let combo = 0;
+let lastHitTime = 0;
+function onBumperHit(worldPos) {
+  const now = performance.now();
+  if (combo > 0 && now - lastHitTime < COMBO_WINDOW) combo++;
+  else combo = 1;
+  lastHitTime = now;
+  score += 100 * combo;
+  addFloater(worldPos, `+${100 * combo}`, '#ffd166');
+  updateUI(); updateCombo();
+}
+function updateCombo() {
+  const el = document.getElementById('comboBig');
+  if (combo >= 2) {
+    el.textContent = `\u00D7${combo}`;
+    const hue = Math.max(10, 110 - combo * 10);
+    el.style.color = `hsl(${hue}, 95%, 60%)`;
+    el.style.transform = `translateX(-50%) scale(${1 + Math.min(combo, 6) * 0.07})`;
+  } else {
+    el.textContent = '\u2014';
+    el.style.color = '#ffd166';
+    el.style.transform = 'translateX(-50%) scale(1)';
+  }
+}
+function updateUI() {
+  document.getElementById('score').textContent = score;
+  document.getElementById('count').textContent = marbles.length;
+}
+
+/* Floating score text */
+const floaters = [];
+function addFloater(worldPos, text, color) {
+  const el = document.createElement('div');
+  el.className = 'floater';
+  el.textContent = text;
+  el.style.color = color;
+  document.getElementById('ui').appendChild(el);
+  floaters.push({ el, pos: worldPos.clone(), t: 0, life: 0.9 });
+}
+
+/* ---------------- Physics ---------------- */
+function stepPhysics(dt) {
+  const sub = dt / SUBSTEPS;
+  for (let s = 0; s < SUBSTEPS; s++) {
+    // integrate
+    for (const m of marbles) {
+      if (!m.active || m.sleeping) continue;
+      m.velocity.y += GRAVITY * sub;
+      m.position.addScaledVector(m.velocity, sub);
+      m.velocity.multiplyScalar(AIR_DRAG);
+      m.age += sub;
+    }
+    // floor
+    for (const m of marbles) {
+      if (!m.active) continue;
+      const p = m.position;
+      if (p.y < m.radius) {
+        p.y = m.radius;
+        const vy = m.velocity.y;
+        if (vy < 0) {
+          const impact = -vy;
+          m.velocity.y = -vy * FLOOR_REST;
+          if (impact > 0.3) playHit(impact * 0.0015);
+        }
+        m.velocity.x *= FLOOR_FRICTION;
+        m.velocity.z *= FLOOR_FRICTION;
+        m.sleeping = false;
+      }
+    }
+    // walls (keep balls inside the table)
+    for (const m of marbles) {
+      if (!m.active) continue;
+      const p = m.position;
+      const v = m.velocity;
+      let hit = false, impact = 0;
+      if (p.x < -inset + m.radius) { p.x = -inset + m.radius; v.x = -v.x * WALL_REST; hit = true; impact = Math.abs(v.x); }
+      else if (p.x > inset - m.radius) { p.x = inset - m.radius; v.x = -v.x * WALL_REST; hit = true; impact = Math.abs(v.x); }
+      if (p.z < -inset + m.radius) { p.z = -inset + m.radius; v.z = -v.z * WALL_REST; hit = true; impact = Math.abs(v.z); }
+      else if (p.z > inset - m.radius) { p.z = inset - m.radius; v.z = -v.z * WALL_REST; hit = true; impact = Math.abs(v.z); }
+      if (hit) {
+        if (impact > 0.35) playHit(impact * 0.0015);
+        m.sleeping = false;
+      }
+    }
+    // bumpers
+    for (const m of marbles) {
+      if (!m.active || m.sleeping) continue;
+      const p = m.position;
+      const v = m.velocity;
+      for (const b of bumpers) {
+        const dx = p.x - b.x, dz = p.z - b.z;
+        const d2 = dx * dx + dz * dz;
+        const minD = m.radius + b.r;
+        if (d2 < minD * minD && d2 > 0.0001) {
+          const d = Math.sqrt(d2);
+          const nx = dx / d, nz = dz / d;
+          const push = minD - d;
+          p.x += nx * push; p.z += nz * push;
+          const vn = v.x * nx + v.z * nz;
+          if (vn < 0) {
+            v.x += nx * (-vn * (1 + BUMPER_REST));
+            v.z += nz * (-vn * (1 + BUMPER_REST));
+            const impact = -vn;
+            if (impact > 0.3) { playHit(impact * 0.003); onBumperHit(new THREE.Vector3(b.x, 0.55, b.z)); }
+            b.flash = 0.14;
+            m.sleeping = false;
+          }
+        }
+      }
+    }
+    // marble vs marble
+    for (let i = 0; i < marbles.length; i++) {
+      const a = marbles[i];
+      if (!a.active || a.sleeping) continue;
+      for (let j = i + 1; j < marbles.length; j++) {
+        const b = marbles[j];
+        if (!b.active) continue;
+        const pa = a.position, pb = b.position;
+        const dx = pa.x - pb.x, dy = pa.y - pb.y, dz = pa.z - pb.z;
+        const minD = a.radius + b.radius;
+        const d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < minD * minD && d2 > 0.0001) {
+          const d = Math.sqrt(d2);
+          const nx = dx / d, ny = dy / d, nz = dz / d;
+          const push = (minD - d) * 0.5;
+          pa.x += nx * push; pa.y += ny * push; pa.z += nz * push;
+          pb.x -= nx * push; pb.y -= ny * push; pb.z -= nz * push;
+          const va = a.velocity, vb = b.velocity;
+          const vn = (va.x - vb.x) * nx + (va.y - vb.y) * ny + (va.z - vb.z) * nz;
+          if (vn < 0) {
+            const impulse = vn * (1 + MARBLE_REST) * 0.5;
+            va.x -= nx * impulse; va.y -= ny * impulse; va.z -= nz * impulse;
+            vb.x += nx * impulse; vb.y += ny * impulse; vb.z += nz * impulse;
+            if (-vn > 0.5) playHit(-vn * 0.0018);
+            a.sleeping = false; b.sleeping = false;
+          }
+        }
+      }
+    }
+    // sleep / wake
+    for (const m of marbles) {
+      if (!m.active) continue;
+      const sp = m.velocity.lengthSq();
+      if (sp < 0.0003 && m.position.y <= m.radius + 0.02) m.sleeping = true;
+      else m.sleeping = false;
+    }
+    // drains (corner holes)
+    for (const m of marbles) {
+      if (!m.active) continue;
+      const p = m.position;
+      if (p.y < 1.6 && Math.abs(p.x) > 9.3 && Math.abs(p.z) > 9.3) {
+        retireMarble(m);
+        playDrain();
+        combo = 0; updateCombo();
+      }
+    }
+  }
+  // retire inactive marbles
+  const alive = [];
+  for (const m of marbles) {
+    if (m.active) alive.push(m);
+    else { scene.remove(m.mesh); m.mesh.geometry.dispose(); m.mesh.material.dispose(); }
+  }
+  marbles.length = 0;
+  marbles.push(...alive);
+  updateUI();
+}
+
+/* ---------------- Main loop ---------------- */
+let last = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+
+  stepPhysics(dt);
+
+  // combo decay
+  if (combo > 0 && performance.now() - lastHitTime > COMBO_WINDOW) {
+    combo = 0; updateCombo();
+  }
+
+  // bumper flash decay
+  for (const b of bumpers) {
+    if (b.flash > 0) {
+      b.flash = Math.max(0, b.flash - dt);
+      const i = b.flash / 0.14;
+      b.mesh.material.emissiveIntensity = 0.6 + i * 1.4;
+      b.mesh.material.emissive.setHex(0xffffff);
+    } else {
+      b.mesh.material.emissive.setHex(0x2b1800);
+      b.mesh.material.emissiveIntensity = 0.6;
+    }
+  }
+
+  // floating score text
+  for (let i = floaters.length - 1; i >= 0; i--) {
+    const f = floaters[i];
+    f.t += dt;
+    f.pos.y += dt * 1.5;
+    if (f.t > f.life) { f.el.remove(); floaters.splice(i, 1); continue; }
+    const v = f.pos.clone().project(camera);
+    if (v.z > 1 || v.z < -1) { f.el.style.display = 'none'; continue; }
+    f.el.style.display = '';
+    const x = (v.x * 0.5 + 0.5) * renderer.domElement.clientWidth;
+    const y = (-(v.y * 0.5) + 0.5) * renderer.domElement.clientHeight;
+    f.el.style.left = x + 'px';
+    f.el.style.top = y + 'px';
+    f.el.style.opacity = 1 - f.t / f.life;
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+
+  // FPS
+  staticFrameCount++;
+  staticFpsTime += dt;
+  if (staticFpsTime >= 0.5) {
+    document.getElementById('fps').querySelector('b').textContent = Math.round(staticFrameCount / staticFpsTime);
+    staticFrameCount = 0; staticFpsTime = 0;
+  }
+}
+let staticFrameCount = 0, staticFpsTime = 0;
+requestAnimationFrame(animate);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Seed a few marbles
+dropCount(8);
+</script>
+</body>
+</html>

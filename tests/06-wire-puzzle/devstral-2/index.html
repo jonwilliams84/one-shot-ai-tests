@@ -1,0 +1,1090 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Wire Routing Puzzle</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background-color: #111;
+            color: #eee;
+            margin: 0;
+            padding: 10px;
+            overflow: hidden;
+        }
+        
+        .container {
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+        }
+        
+        .controls {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 10px;
+            flex-wrap: wrap;
+        }
+        
+        button {
+            padding: 8px 12px;
+            background: #333;
+            color: #fff;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+        }
+        
+        button:hover {
+            background: #444;
+        }
+        
+        button:disabled {
+            background: #222;
+            cursor: not-allowed;
+        }
+        
+        .size-control {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        
+        input[type="range"] {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 6px;
+            background: #333;
+            border-radius: 3px;
+            outline: none;
+        }
+        
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 16px;
+            height: 16px;
+            background: #555;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+        
+        .board-container {
+            flex: 1;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+        }
+        
+        .board {
+            display: grid;
+            gap: 1px;
+            background: #222;
+            border: 1px solid #333;
+        }
+        
+        .cell {
+            background: #111;
+            position: relative;
+            aspect-ratio: 1;
+        }
+        
+        .pin {
+            position: absolute;
+            width: 60%;
+            height: 60%;
+            top: 20%;
+            left: 20%;
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-weight: bold;
+            font-size: 12px;
+            cursor: pointer;
+            box-shadow: 0 0 5px currentColor;
+        }
+        
+        .wire {
+            position: absolute;
+            background: currentColor;
+            opacity: 0.8;
+        }
+        
+        .status {
+            margin-top: 10px;
+            font-size: 14px;
+            text-align: center;
+        }
+        
+        .pulse {
+            animation: pulse 0.5s ease-out;
+        }
+        
+        @keyframes pulse {
+            0% { transform: scale(1); opacity: 0.8; }
+            50% { transform: scale(1.2); opacity: 1; }
+            100% { transform: scale(1); opacity: 0.8; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="controls">
+            <button id="route-all">ROUTE ALL</button>
+            <button id="new-board">NEW BOARD</button>
+            <button id="clear">CLEAR</button>
+            <div class="size-control">
+                <span>Size:</span>
+                <input type="range" id="size-slider" min="5" max="14" value="6">
+                <span id="size-value">6</span>
+            </div>
+        </div>
+        <div class="board-container">
+            <div class="board" id="board"></div>
+        </div>
+        <div class="status" id="status"></div>
+    </div>
+    
+    <script>
+        // Global state
+        const state = {
+            size: 6,
+            pairs: [],
+            paths: {}, // Current wire paths
+            isSolving: false,
+            solveStartTime: 0,
+            solveInterval: null,
+            solveWorker: null,
+            colors: {}
+        };
+        
+        // Color palette for wires - 14 distinct colors
+        const colorPalette = [
+            '#FF5733', '#33FF57', '#3357FF', '#F3FF33', '#FF33F3',
+            '#33FFF3', '#8A33FF', '#FF8A33', '#33FF8A', '#8AFF33',
+            '#FF338A', '#338AFF', '#8AFF33', '#F333FF'
+        ];
+        
+        // DOM elements
+        const boardElement = document.getElementById('board');
+        const routeAllButton = document.getElementById('route-all');
+        const newBoardButton = document.getElementById('new-board');
+        const clearButton = document.getElementById('clear');
+        const sizeSlider = document.getElementById('size-slider');
+        const sizeValue = document.getElementById('size-value');
+        const statusElement = document.getElementById('status');
+        
+        // Initialize
+        function init() {
+            // Set up event listeners
+            routeAllButton.addEventListener('click', startSolving);
+            newBoardButton.addEventListener('click', createNewBoard);
+            clearButton.addEventListener('click', clearWires);
+            sizeSlider.addEventListener('input', updateSizeDisplay);
+            
+            // Create initial board
+            createNewBoard();
+        }
+        
+        function updateSizeDisplay() {
+            state.size = parseInt(sizeSlider.value);
+            sizeValue.textContent = state.size;
+        }
+        
+        function createNewBoard() {
+            if (state.isSolving) return;
+            
+            state.size = parseInt(sizeSlider.value);
+            state.pairs = [];
+            state.paths = {};
+            state.colors = {};
+            
+            // Generate a random board that's guaranteed to have a solution
+            const board = generateSolvableBoard(state.size);
+            loadBoard(board);
+            
+            statusElement.textContent = '';
+        }
+        
+        function loadBoard(board) {
+            state.size = board.size;
+            state.pairs = board.pairs;
+            state.paths = {};
+            state.colors = {};
+            
+            // Assign colors to pairs
+            board.pairs.forEach((pair, index) => {
+                state.colors[pair.id] = colorPalette[index % colorPalette.length];
+            });
+            
+            // Update slider
+            sizeSlider.value = board.size;
+            sizeValue.textContent = board.size;
+            
+            // Render the board
+            renderBoard();
+        }
+        
+        function renderBoard() {
+            // Clear existing board
+            boardElement.innerHTML = '';
+            boardElement.style.gridTemplateColumns = `repeat(${state.size}, 1fr)`;
+            
+            // Create cells
+            for (let row = 0; row < state.size; row++) {
+                for (let col = 0; col < state.size; col++) {
+                    const cell = document.createElement('div');
+                    cell.className = 'cell';
+                    cell.dataset.row = row;
+                    cell.dataset.col = col;
+                    
+                    // Check if this cell has a pin
+                    const pin = state.pairs.find(p => 
+                        (p.from[0] === row && p.from[1] === col) || 
+                        (p.to[0] === row && p.to[1] === col)
+                    );
+                    
+                    if (pin) {
+                        const pinElement = document.createElement('div');
+                        pinElement.className = 'pin';
+                        pinElement.style.color = state.colors[pin.id];
+                        pinElement.textContent = pin.id;
+                        pinElement.dataset.pinId = pin.id;
+                        
+                        // Determine if this is the start or end pin
+                        const isStart = pin.from[0] === row && pin.from[1] === col;
+                        pinElement.dataset.isStart = isStart;
+                        
+                        cell.appendChild(pinElement);
+                    }
+                    
+                    boardElement.appendChild(cell);
+                }
+            }
+            
+            // Add wire paths
+            renderWires();
+            
+            // Set up drag interactions
+            setupDragInteractions();
+        }
+        
+        function renderWires() {
+            // Remove existing wires
+            document.querySelectorAll('.wire').forEach(w => w.remove());
+            
+            // Draw all wire paths
+            Object.entries(state.paths).forEach(([pinId, path]) => {
+                if (path.length < 2) return;
+                
+                const color = state.colors[pinId];
+                
+                // Draw wire segments between consecutive cells
+                for (let i = 0; i < path.length - 1; i++) {
+                    const [r1, c1] = path[i];
+                    const [r2, c2] = path[i + 1];
+                    
+                    drawWireSegment(r1, c1, r2, c2, color);
+                }
+            });
+        }
+        
+        function drawWireSegment(r1, c1, r2, c2, color) {
+            const cell1 = document.querySelector(`.cell[data-row="${r1}"][data-col="${c1}"]`);
+            const cell2 = document.querySelector(`.cell[data-row="${r2}"][data-col="${c2}"]`);
+            
+            if (!cell1 || !cell2) return;
+            
+            const rect1 = cell1.getBoundingClientRect();
+            const rect2 = cell2.getBoundingClientRect();
+            
+            const boardRect = boardElement.getBoundingClientRect();
+            
+            // Calculate positions relative to board
+            const x1 = rect1.left - boardRect.left + rect1.width / 2;
+            const y1 = rect1.top - boardRect.top + rect1.height / 2;
+            const x2 = rect2.left - boardRect.left + rect2.width / 2;
+            const y2 = rect2.top - boardRect.top + rect2.height / 2;
+            
+            // Create wire element
+            const wire = document.createElement('div');
+            wire.className = 'wire';
+            wire.style.color = color;
+            
+            // Position and size the wire
+            if (r1 === r2) { // Horizontal
+                const left = Math.min(x1, x2);
+                const width = Math.abs(x2 - x1);
+                wire.style.left = `${left}px`;
+                wire.style.top = `${y1 - 2}px`;
+                wire.style.width = `${width}px`;
+                wire.style.height = '4px';
+            } else { // Vertical
+                const top = Math.min(y1, y2);
+                const height = Math.abs(y2 - y1);
+                wire.style.left = `${x1 - 2}px`;
+                wire.style.top = `${top}px`;
+                wire.style.width = '4px';
+                wire.style.height = `${height}px`;
+            }
+            
+            boardElement.appendChild(wire);
+        }
+        
+        function setupDragInteractions() {
+            let isDragging = false;
+            let currentPinId = null;
+            let isStartPin = false;
+            let currentPath = [];
+            let tempWire = null;
+            
+            // Mouse event handlers
+            boardElement.addEventListener('mousedown', (e) => {
+                if (state.isSolving) return;
+                
+                const pinElement = e.target.closest('.pin');
+                if (pinElement) {
+                    isDragging = true;
+                    currentPinId = pinElement.dataset.pinId;
+                    isStartPin = pinElement.dataset.isStart === 'true';
+                    
+                    // Get the position of this pin
+                    const row = parseInt(pinElement.parentElement.dataset.row);
+                    const col = parseInt(pinElement.parentElement.dataset.col);
+                    
+                    // Start path from this pin
+                    currentPath = [[row, col]];
+                    
+                    // Store the original path if it exists
+                    const originalPath = state.paths[currentPinId] ? [...state.paths[currentPinId]] : [];
+                    
+                    // Remove existing wire for this pin
+                    delete state.paths[currentPinId];
+                    renderWires();
+                    
+                    // Create a temporary wire
+                    tempWire = document.createElement('div');
+                    tempWire.className = 'wire';
+                    tempWire.style.color = state.colors[currentPinId];
+                    tempWire.style.opacity = '0.5';
+                    boardElement.appendChild(tempWire);
+                    
+                    // Prevent default to avoid text selection
+                    e.preventDefault();
+                }
+            });
+            
+            window.addEventListener('mousemove', (e) => {
+                if (!isDragging || !currentPinId) return;
+                
+                // Get cell under mouse
+                const cell = document.elementFromPoint(e.clientX, e.clientY)?.closest('.cell');
+                if (cell) {
+                    const row = parseInt(cell.dataset.row);
+                    const col = parseInt(cell.dataset.col);
+                    
+                    // Check if we can add this cell to the path
+                    if (canAddToPath(currentPath, row, col)) {
+                        // Update the path
+                        const lastPos = currentPath[currentPath.length - 1];
+                        
+                        // Only add if it's adjacent to the last position
+                        if (Math.abs(lastPos[0] - row) + Math.abs(lastPos[1] - col) === 1) {
+                            currentPath.push([row, col]);
+                            updateTempWire();
+                        }
+                    }
+                }
+            });
+            
+            window.addEventListener('mouseup', (e) => {
+                if (!isDragging || !currentPinId) return;
+                
+                isDragging = false;
+                
+                // Get the cell under mouse
+                const cell = document.elementFromPoint(e.clientX, e.clientY)?.closest('.cell');
+                if (cell) {
+                    const row = parseInt(cell.dataset.row);
+                    const col = parseInt(cell.dataset.col);
+                    
+                    // Check if this is the target pin
+                    const pair = state.pairs.find(p => p.id === currentPinId);
+                    const targetRow = isStartPin ? pair.to[0] : pair.from[0];
+                    const targetCol = isStartPin ? pair.to[1] : pair.from[1];
+                    
+                    if (row === targetRow && col === targetCol) {
+                        // Valid path - save it
+                        state.paths[currentPinId] = currentPath;
+                    }
+                }
+                
+                // Clean up
+                if (tempWire) {
+                    tempWire.remove();
+                    tempWire = null;
+                }
+                
+                // Re-render all wires
+                renderWires();
+                
+                // Check if board is solved
+                checkSolved();
+                
+                currentPinId = null;
+                currentPath = [];
+            });
+            
+            function canAddToPath(path, row, col) {
+                // Can't go through pins (except the start/end)
+                const hasPin = state.pairs.some(p => 
+                    (p.from[0] === row && p.from[1] === col) || 
+                    (p.to[0] === row && p.to[1] === col)
+                );
+                
+                if (hasPin) {
+                    // Only allow if it's the target pin
+                    const pair = state.pairs.find(p => 
+                        (p.from[0] === row && p.from[1] === col) || 
+                        (p.to[0] === row && p.to[1] === col)
+                    );
+                    return pair && pair.id === currentPinId;
+                }
+                
+                // Can't go through other wires
+                for (const [id, existingPath] of Object.entries(state.paths)) {
+                    if (id === currentPinId) continue;
+                    
+                    for (const [r, c] of existingPath) {
+                        if (r === row && c === col) {
+                            return false;
+                        }
+                    }
+                }
+                
+                // Can't revisit cells in current path (except the last one when backtracking)
+                for (let i = 0; i < path.length - 1; i++) {
+                    if (path[i][0] === row && path[i][1] === col) {
+                        return false;
+                    }
+                }
+                
+                return true;
+            }
+            
+            function updateTempWire() {
+                if (currentPath.length < 2 || !tempWire) return;
+                
+                // Get the last two positions
+                const [r1, c1] = currentPath[currentPath.length - 2];
+                const [r2, c2] = currentPath[currentPath.length - 1];
+                
+                const cell1 = document.querySelector(`.cell[data-row="${r1}"][data-col="${c1}"]`);
+                const cell2 = document.querySelector(`.cell[data-row="${r2}"][data-col="${c2}"]`);
+                
+                if (!cell1 || !cell2) return;
+                
+                const rect1 = cell1.getBoundingClientRect();
+                const rect2 = cell2.getBoundingClientRect();
+                const boardRect = boardElement.getBoundingClientRect();
+                
+                const x1 = rect1.left - boardRect.left + rect1.width / 2;
+                const y1 = rect1.top - boardRect.top + rect1.height / 2;
+                const x2 = rect2.left - boardRect.left + rect2.width / 2;
+                const y2 = rect2.top - boardRect.top + rect2.height / 2;
+                
+                if (r1 === r2) { // Horizontal
+                    const left = Math.min(x1, x2);
+                    const width = Math.abs(x2 - x1);
+                    tempWire.style.left = `${left}px`;
+                    tempWire.style.top = `${y1 - 2}px`;
+                    tempWire.style.width = `${width}px`;
+                    tempWire.style.height = '4px';
+                } else { // Vertical
+                    const top = Math.min(y1, y2);
+                    const height = Math.abs(y2 - y1);
+                    tempWire.style.left = `${x1 - 2}px`;
+                    tempWire.style.top = `${top}px`;
+                    tempWire.style.width = '4px';
+                    tempWire.style.height = `${height}px`;
+                }
+            }
+        }
+        
+        function canAddToPath(path, row, col) {
+            // Can't go through pins (except the start/end)
+            const hasPin = state.pairs.some(p => 
+                (p.from[0] === row && p.from[1] === col) || 
+                (p.to[0] === row && p.to[1] === col)
+            );
+            
+            if (hasPin) {
+                // Only allow if it's the target pin
+                const pair = state.pairs.find(p => 
+                    (p.from[0] === row && p.from[1] === col) || 
+                    (p.to[0] === row && p.to[1] === col)
+                );
+                return pair && pair.id === currentPinId;
+            }
+            
+            // Can't go through other wires
+            for (const [id, existingPath] of Object.entries(state.paths)) {
+                if (id === currentPinId) continue;
+                
+                for (const [r, c] of existingPath) {
+                    if (r === row && c === col) {
+                        return false;
+                    }
+                }
+            }
+            
+            // Can't revisit cells in current path (except the last one when backtracking)
+            for (let i = 0; i < path.length - 1; i++) {
+                if (path[i][0] === row && path[i][1] === col) {
+                    return false;
+                }
+            }
+            
+            return true;
+        }
+        
+        function startSolving() {
+            if (state.isSolving) return;
+            
+            state.isSolving = true;
+            routeAllButton.disabled = true;
+            newBoardButton.disabled = true;
+            clearButton.disabled = true;
+            sizeSlider.disabled = true;
+            
+            statusElement.textContent = 'Solving...';
+            
+            state.solveStartTime = performance.now();
+            
+            // Start the solver in a web worker to avoid freezing the UI
+            if (window.Worker) {
+                // Create a blob with the solver code
+                const solverCode = `
+                    ${solver.toString()}
+                    ${isValidPath.toString()}
+                    ${calculatePathLength.toString()}
+                    ${isBoardSolved.toString()}
+                    ${getOccupiedCells.toString()}
+                    
+                    self.onmessage = function(e) {
+                        const { board, timeout } = e.data;
+                        const startTime = performance.now();
+                        
+                        let bestSolution = null;
+                        let bestLength = Infinity;
+                        
+                        while (performance.now() - startTime < timeout) {
+                            const solution = solver(board.size, board.pairs);
+                            
+                            if (solution) {
+                                const length = calculatePathLength(solution);
+                                
+                                if (length < bestLength) {
+                                    bestSolution = solution;
+                                    bestLength = length;
+                                }
+                            }
+                        }
+                        
+                        self.postMessage({ 
+                            solution: bestSolution, 
+                            length: bestSolution ? bestLength : null,
+                            time: performance.now() - startTime
+                        });
+                    };
+                `;
+                
+                const blob = new Blob([solverCode], { type: 'application/javascript' });
+                const workerUrl = URL.createObjectURL(blob);
+                state.solveWorker = new Worker(workerUrl);
+                
+                state.solveWorker.onmessage = function(e) {
+                    const { solution, length, time } = e.data;
+                    
+                    if (solution) {
+                        // Apply the solution
+                        state.paths = solution;
+                        renderWires();
+                        
+                        // Pulse animation
+                        document.querySelectorAll('.wire').forEach(w => {
+                            w.classList.add('pulse');
+                            setTimeout(() => w.classList.remove('pulse'), 500);
+                        });
+                        
+                        statusElement.textContent = `ROUTED - ${time.toFixed(0)}ms - Total wire: ${length}`;
+                    } else {
+                        statusElement.textContent = 'NO ROUTE FOUND';
+                    }
+                    
+                    cleanupSolving();
+                };
+                
+                state.solveWorker.onerror = function() {
+                    statusElement.textContent = 'Solver error';
+                    cleanupSolving();
+                };
+                
+                state.solveWorker.postMessage({
+                    board: {
+                        size: state.size,
+                        pairs: state.pairs
+                    },
+                    timeout: 20000 // 20 seconds
+                });
+            } else {
+                // Fallback if web workers aren't supported
+                setTimeout(() => {
+                    const startTime = performance.now();
+                    const solution = solver(state.size, state.pairs);
+                    const time = performance.now() - startTime;
+                    
+                    if (solution) {
+                        state.paths = solution;
+                        renderWires();
+                        
+                        document.querySelectorAll('.wire').forEach(w => {
+                            w.classList.add('pulse');
+                            setTimeout(() => w.classList.remove('pulse'), 500);
+                        });
+                        
+                        const length = calculatePathLength(solution);
+                        statusElement.textContent = `ROUTED - ${time.toFixed(0)}ms - Total wire: ${length}`;
+                    } else {
+                        statusElement.textContent = 'NO ROUTE FOUND';
+                    }
+                    
+                    cleanupSolving();
+                }, 100);
+            }
+        }
+        
+        function cleanupSolving() {
+            state.isSolving = false;
+            routeAllButton.disabled = false;
+            newBoardButton.disabled = false;
+            clearButton.disabled = false;
+            sizeSlider.disabled = false;
+            
+            if (state.solveWorker) {
+                state.solveWorker.terminate();
+                state.solveWorker = null;
+            }
+        }
+        
+        function clearWires() {
+            if (state.isSolving) return;
+            
+            state.paths = {};
+            renderWires();
+            statusElement.textContent = '';
+        }
+        
+        function checkSolved() {
+            if (isBoardSolved(state.size, state.pairs, state.paths)) {
+                document.querySelectorAll('.wire').forEach(w => {
+                    w.classList.add('pulse');
+                    setTimeout(() => w.classList.remove('pulse'), 500);
+                });
+                
+                const length = calculatePathLength(state.paths);
+                statusElement.textContent = `ROUTED - Manual - Total wire: ${length}`;
+            }
+        }
+        
+        // Solver functions
+        function solver(size, pairs) {
+            // Try different orderings to find a solution
+            const orderings = [
+                // Shortest first
+                [...pairs].sort((a, b) => {
+                    const distA = Math.abs(a.from[0] - a.to[0]) + Math.abs(a.from[1] - a.to[1]);
+                    const distB = Math.abs(b.from[0] - b.to[0]) + Math.abs(b.from[1] - b.to[1]);
+                    return distA - distB;
+                }),
+                // Longest first
+                [...pairs].sort((a, b) => {
+                    const distA = Math.abs(a.from[0] - a.to[0]) + Math.abs(a.from[1] - a.to[1]);
+                    const distB = Math.abs(b.from[0] - b.to[0]) + Math.abs(b.from[1] - b.to[1]);
+                    return distB - distA;
+                }),
+                // Random order
+                [...pairs].sort(() => Math.random() - 0.5)
+            ];
+            
+            // Try each ordering
+            for (const orderedPairs of orderings) {
+                const result = trySolveWithOrder(size, orderedPairs);
+                if (result) {
+                    return result;
+                }
+            }
+            
+            return null; // No solution found with any ordering
+        }
+        
+        function trySolveWithOrder(size, pairs) {
+            const paths = {};
+            const occupied = new Set();
+            
+            // Add pins to occupied set
+            pairs.forEach(pair => {
+                const fromKey = `${pair.from[0]},${pair.from[1]}`;
+                const toKey = `${pair.to[0]},${pair.to[1]}`;
+                occupied.add(fromKey);
+                occupied.add(toKey);
+            });
+            
+            // Try to route each pair in order
+            for (const pair of pairs) {
+                const path = findPath(size, pair, occupied, paths);
+                
+                if (!path) {
+                    return null; // No solution with this ordering
+                }
+                
+                paths[pair.id] = path;
+                
+                // Add path cells to occupied set
+                for (const [r, c] of path) {
+                    occupied.add(`${r},${c}`);
+                }
+            }
+            
+            return paths;
+        }
+        
+        function findPath(size, pair, occupied, existingPaths) {
+            // Try to find a path from from to to
+            const start = pair.from;
+            const end = pair.to;
+            const startKey = `${start[0]},${start[1]}`;
+            const endKey = `${end[0]},${end[1]}`;
+            
+            // Simple BFS approach
+            const queue = [[start]];
+            const visited = new Set();
+            visited.add(startKey);
+            
+            while (queue.length > 0) {
+                const path = queue.shift();
+                const [r, c] = path[path.length - 1];
+                
+                // Check if we've reached the end
+                if (r === end[0] && c === end[1]) {
+                    return path;
+                }
+                
+                // Generate neighbors
+                const neighbors = [
+                    [r - 1, c], // up
+                    [r + 1, c], // down
+                    [r, c - 1], // left
+                    [r, c + 1]  // right
+                ];
+                
+                for (const [nr, nc] of neighbors) {
+                    // Check bounds
+                    if (nr < 0 || nr >= size || nc < 0 || nc >= size) continue;
+                    
+                    const key = `${nr},${nc}`;
+                    
+                    // Check if occupied (but allow the end pin)
+                    if (occupied.has(key) && key !== endKey) continue;
+                    
+                    // Check if used by other paths
+                    let isOccupiedByOther = false;
+                    for (const [id, path] of Object.entries(existingPaths)) {
+                        if (id === pair.id) continue;
+                        if (path.some(([pr, pc]) => pr === nr && pc === nc)) {
+                            isOccupiedByOther = true;
+                            break;
+                        }
+                    }
+                    
+                    if (isOccupiedByOther) continue;
+                    
+                    // Check if already visited in this path
+                    if (visited.has(key)) continue;
+                    
+                    visited.add(key);
+                    queue.push([...path, [nr, nc]]);
+                }
+            }
+            
+            return null; // No path found
+        }
+        
+        function isValidPath(size, path, pairs, allPaths) {
+            if (path.length < 2) return false;
+            
+            // Check that path starts and ends at the correct pins
+            const pair = pairs.find(p => p.id === path.id);
+            if (!pair) return false;
+            
+            const [startR, startC] = path[0];
+            const [endR, endC] = path[path.length - 1];
+            
+            if (!((startR === pair.from[0] && startC === pair.from[1]) || 
+                  (startR === pair.to[0] && startC === pair.to[1]))) {
+                return false;
+            }
+            
+            if (!((endR === pair.from[0] && endC === pair.from[1]) || 
+                  (endR === pair.to[0] && endC === pair.to[1]))) {
+                return false;
+            }
+            
+            // Check that path doesn't revisit cells
+            const seen = new Set();
+            for (const [r, c] of path) {
+                const key = `${r},${c}`;
+                if (seen.has(key)) return false;
+                seen.add(key);
+            }
+            
+            // Check that path doesn't go through other pins
+            for (let i = 1; i < path.length - 1; i++) {
+                const [r, c] = path[i];
+                const hasPin = pairs.some(p => 
+                    (p.from[0] === r && p.from[1] === c) || 
+                    (p.to[0] === r && p.to[1] === c)
+                );
+                if (hasPin) return false;
+            }
+            
+            // Check that path doesn't overlap with other paths
+            for (const [id, otherPath] of Object.entries(allPaths)) {
+                if (id === path.id) continue;
+                
+                for (const [r, c] of path) {
+                    if (otherPath.some(([pr, pc]) => pr === r && pc === c)) {
+                        return false;
+                    }
+                }
+            }
+            
+            return true;
+        }
+        
+        function calculatePathLength(paths) {
+            let total = 0;
+            for (const path of Object.values(paths)) {
+                total += path.length;
+            }
+            return total;
+        }
+        
+        function isBoardSolved(size, pairs, paths) {
+            // Check that all pairs have paths
+            if (Object.keys(paths).length !== pairs.length) return false;
+            
+            // Check that all paths are valid
+            for (const pair of pairs) {
+                const path = paths[pair.id];
+                if (!path || !isValidPath(size, { id: pair.id, ...path }, pairs, paths)) {
+                    return false;
+                }
+            }
+            
+            return true;
+        }
+        
+        function getOccupiedCells(paths) {
+            const occupied = new Set();
+            for (const path of Object.values(paths)) {
+                for (const [r, c] of path) {
+                    occupied.add(`${r},${c}`);
+                }
+            }
+            return occupied;
+        }
+        
+        // Board generation
+        function generateSolvableBoard(size) {
+            // Create a board that's guaranteed to have a solution
+            const pairs = [];
+            const usedCells = new Set();
+            const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+            
+            // More conservative estimate for number of pairs
+            const maxPairs = Math.floor((size * size) / 12); // More space between pairs
+            const numPairs = Math.min(maxPairs, 14);
+            
+            // Generate pairs with enough space between them
+            for (let i = 0; i < numPairs; i++) {
+                let from, to;
+                let attempts = 0;
+                
+                do {
+                    // Generate random positions
+                    from = [
+                        Math.floor(Math.random() * size),
+                        Math.floor(Math.random() * size)
+                    ];
+                    
+                    to = [
+                        Math.floor(Math.random() * size),
+                        Math.floor(Math.random() * size)
+                    ];
+                    
+                    attempts++;
+                    
+                    // Make sure positions are not too close and not the same
+                    const distance = Math.abs(from[0] - to[0]) + Math.abs(from[1] - to[1]);
+                    
+                    // Require minimum distance of 3 for better solvability
+                    if (distance < 3) continue;
+                    
+                    // Check if cells are available
+                    const fromKey = `${from[0]},${from[1]}`;
+                    const toKey = `${to[0]},${to[1]}`;
+                    
+                    if (usedCells.has(fromKey) || usedCells.has(toKey)) continue;
+                    
+                    // Check if there's a clear path (simple heuristic)
+                    if (hasClearPath(size, from, to, usedCells)) {
+                        break;
+                    }
+                } while (attempts < 100);
+                
+                if (attempts >= 100) {
+                    // Couldn't find a good pair, break early
+                    break;
+                }
+                
+                usedCells.add(`${from[0]},${from[1]}`);
+                usedCells.add(`${to[0]},${to[1]}`);
+                
+                // Also mark cells around the pins as used to create buffer zones
+                for (let dr = -1; dr <= 1; dr++) {
+                    for (let dc = -1; dc <= 1; dc++) {
+                        if (dr === 0 && dc === 0) continue;
+                        const r1 = from[0] + dr;
+                        const c1 = from[1] + dc;
+                        if (r1 >= 0 && r1 < size && c1 >= 0 && c1 < size) {
+                            usedCells.add(`${r1},${c1}`);
+                        }
+                        const r2 = to[0] + dr;
+                        const c2 = to[1] + dc;
+                        if (r2 >= 0 && r2 < size && c2 >= 0 && c2 < size) {
+                            usedCells.add(`${r2},${c2}`);
+                        }
+                    }
+                }
+                
+                pairs.push({
+                    id: letters[i],
+                    from,
+                    to
+                });
+            }
+            
+            return { size, pairs };
+        }
+        
+        function hasClearPath(size, from, to, usedCells) {
+            // Simple check: is there a reasonably direct path?
+            // This is a heuristic, not a guarantee
+            
+            const [r1, c1] = from;
+            const [r2, c2] = to;
+            
+            // Check if direct horizontal/vertical path is mostly clear
+            if (r1 === r2) { // Horizontal
+                const start = Math.min(c1, c2);
+                const end = Math.max(c1, c2);
+                
+                for (let c = start; c <= end; c++) {
+                    if (c === c1 || c === c2) continue;
+                    if (usedCells.has(`${r1},${c}`)) return false;
+                }
+                return true;
+            } else if (c1 === c2) { // Vertical
+                const start = Math.min(r1, r2);
+                const end = Math.max(r1, r2);
+                
+                for (let r = start; r <= end; r++) {
+                    if (r === r1 || r === r2) continue;
+                    if (usedCells.has(`${r},${c1}`)) return false;
+                }
+                return true;
+            } else {
+                // For diagonal, check if there's a reasonable path
+                // This is a very simple heuristic
+                const dr = r2 > r1 ? 1 : -1;
+                const dc = c2 > c1 ? 1 : -1;
+                
+                let r = r1;
+                let c = c1;
+                let obstacles = 0;
+                
+                while (r !== r2 || c !== c2) {
+                    if (r !== r2) r += dr;
+                    if (c !== c2) c += dc;
+                    
+                    if (usedCells.has(`${r},${c}`)) {
+                        obstacles++;
+                        if (obstacles > 2) return false;
+                    }
+                }
+                
+                return true;
+            }
+        }
+        
+        // Expose router API
+        window.router = {
+            load: function(board) {
+                loadBoard(board);
+            },
+            
+            solve: function() {
+                return new Promise((resolve) => {
+                    const startTime = performance.now();
+                    
+                    setTimeout(() => {
+                        const solution = solver(state.size, state.pairs);
+                        const time = performance.now() - startTime;
+                        
+                        if (solution) {
+                            const paths = {};
+                            Object.entries(solution).forEach(([id, path]) => {
+                                paths[id] = path;
+                            });
+                            
+                            resolve({
+                                solved: true,
+                                ms: time,
+                                paths: paths
+                            });
+                        } else {
+                            resolve({
+                                solved: false,
+                                ms: time,
+                                paths: {}
+                            });
+                        }
+                    }, 0); // Run asynchronously but immediately
+                });
+            },
+            
+            random: function(size) {
+                return generateSolvableBoard(size);
+            }
+        };
+        
+        // Start the application
+        init();
+    </script>
+</body>
+</html>

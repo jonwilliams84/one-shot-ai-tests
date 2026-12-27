@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Lunar Lander</title>
+<style>
+body { margin: 0; background: #000; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; }
+canvas { image-rendering: pixelated; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(function() {
+const CANVAS_WIDTH = 1200;
+const CANVAS_HEIGHT = 700;
+
+const GROUND_POINTS = [
+  [0, 560], [150, 600], [300, 480], [450, 640], [600, 520],
+  [750, 620], [850, 620], [950, 620], [1050, 540], [1200, 600]
+];
+
+const PAD_X1 = 850, PAD_X2 = 950, PAD_Y = 620;
+
+const SHIP_W = 24, SHIP_H = 28;
+const START_X = 200, START_Y = 80;
+const START_VX = 60, START_VY = 0;
+const START_ANGLE = 0;
+const START_FUEL = 100;
+
+const GRAVITY = 40;
+const ENGINE_THRUST = 100;
+const FUEL_BURN = 12;
+const TURN_RATE = 120 * Math.PI / 180;
+
+const MAX_DOWN_SPEED = 40;
+const MAX_SIDE_SPEED = 20;
+const MAX_ANGLE = 10 * Math.PI / 180;
+
+const PHYSICS_DT = 1 / 60;
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let scale = 1;
+function resize() {
+  const cw = window.innerWidth;
+  const ch = window.innerHeight;
+  scale = Math.min(cw / CANVAS_WIDTH, ch / CANVAS_HEIGHT);
+  canvas.width = CANVAS_WIDTH * scale;
+  canvas.height = CANVAS_HEIGHT * scale;
+}
+window.addEventListener('resize', resize);
+resize();
+
+let audioCtx = null;
+let engineGain = null;
+let engineOsc = null;
+
+function initAudio() {
+  if (audioCtx) return;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+}
+
+function startEngineSound() {
+  if (!audioCtx) initAudio();
+  if (engineOsc) return;
+  engineOsc = audioCtx.createOscillator();
+  engineGain = audioCtx.createGain();
+  engineOsc.type = 'sawtooth';
+  engineOsc.frequency.value = 100;
+  engineGain.gain.value = 0.1;
+  engineOsc.connect(engineGain);
+  engineGain.connect(audioCtx.destination);
+  engineOsc.start();
+}
+
+function stopEngineSound() {
+  if (engineOsc) {
+    engineOsc.stop();
+    engineOsc = null;
+  }
+}
+
+function playLandingSound() {
+  if (!audioCtx) initAudio();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(440, audioCtx.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(880, audioCtx.currentTime + 0.3);
+  gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + 0.3);
+}
+
+function playCrashSound() {
+  if (!audioCtx) initAudio();
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = 'sawtooth';
+  osc.frequency.setValueAtTime(100, audioCtx.currentTime);
+  osc.frequency.exponentialRampToValueAtTime(10, audioCtx.currentTime + 0.5);
+  gain.gain.setValueAtTime(0.4, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + 0.5);
+}
+
+let ship = {
+  x: START_X, y: START_Y,
+  vx: START_VX, vy: START_VY,
+  angle: START_ANGLE,
+  fuel: START_FUEL,
+  status: 'flying',
+  score: 0
+};
+
+let keys = { left: false, right: false, up: false };
+let particles = [];
+let engineFiring = false;
+let clockId = null;
+
+function reset() {
+  ship = {
+    x: START_X, y: START_Y,
+    vx: START_VX, vy: START_VY,
+    angle: START_ANGLE,
+    fuel: START_FUEL,
+    status: 'flying',
+    score: 0
+  };
+  particles = [];
+  engineFiring = false;
+  stopEngineSound();
+}
+
+function getGroundY(x) {
+  for (let i = 0; i < GROUND_POINTS.length - 1; i++) {
+    const x1 = GROUND_POINTS[i][0], y1 = GROUND_POINTS[i][1];
+    const x2 = GROUND_POINTS[i + 1][0], y2 = GROUND_POINTS[i + 1][1];
+    if (x >= x1 && x <= x2) {
+      const t = (x - x1) / (x2 - x1);
+      return y1 + t * (y2 - y1);
+    }
+  }
+  return CANVAS_HEIGHT;
+}
+
+function pointOnSegment(px, py, x1, y1, x2, y2) {
+  const d1 = Math.hypot(px - x1, py - y1);
+  const d2 = Math.hypot(px - x2, py - y2);
+  const segLen = Math.hypot(x2 - x1, y2 - y1);
+  return Math.abs(d1 + d2 - segLen) < 1;
+}
+
+function checkCollision() {
+  const halfW = SHIP_W / 2;
+  const halfH = SHIP_H / 2;
+  const cos = Math.cos(ship.angle);
+  const sin = Math.sin(ship.angle);
+
+  const corners = [
+    { x: -halfW, y: -halfH },
+    { x: halfW, y: -halfH },
+    { x: halfW, y: halfH },
+    { x: -halfW, y: halfH }
+  ];
+
+  const worldCorners = corners.map(c => ({
+    x: ship.x + c.x * cos - c.y * sin,
+    y: ship.y + c.x * sin + c.y * cos
+  }));
+
+  for (const p of worldCorners) {
+    const groundY = getGroundY(p.x);
+    if (p.y >= groundY - 2) {
+      return { hit: true, x: p.x, y: p.y };
+    }
+  }
+
+  return null;
+}
+
+function checkLanding() {
+  const halfW = SHIP_W / 2;
+  const cos = Math.cos(ship.angle);
+  const sin = Math.sin(ship.angle);
+
+  const corners = [
+    { x: -halfW, y: -halfH },
+    { x: halfW, y: -halfH },
+    { x: halfW, y: halfH },
+    { x: -halfW, y: halfH }
+  ];
+
+  const worldCorners = corners.map(c => ({
+    x: ship.x + c.x * cos - c.y * sin,
+    y: ship.y + c.x * sin + c.y * cos
+  }));
+
+  const minX = Math.min(...worldCorners.map(c => c.x));
+  const maxX = Math.max(...worldCorners.map(c => c.x));
+
+  const overPad = minX >= PAD_X1 && maxX <= PAD_X2;
+  const downSpeedOk = ship.vy <= MAX_DOWN_SPEED;
+  const sideSpeedOk = Math.abs(ship.vx) <= MAX_SIDE_SPEED;
+  const angleOk = Math.abs(ship.angle) <= MAX_ANGLE;
+
+  return overPad && downSpeedOk && sideSpeedOk && angleOk;
+}
+
+function createExplosion(x, y) {
+  for (let i = 0; i < 40; i++) {
+    const angle = Math.random() * Math.PI * 2;
+    const speed = Math.random() * 150 + 50;
+    particles.push({
+      x: x, y: y,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 1,
+      color: `hsl(${Math.random() * 60 + 10}, 100%, 50%)`
+    });
+  }
+}
+
+function createFlame() {
+  const halfW = SHIP_W / 2;
+  const cos = Math.cos(ship.angle);
+  const sin = Math.sin(ship.angle);
+  const flameX = ship.x - cos * halfH * 0.8;
+  const flameY = ship.y - sin * halfH * 0.8;
+
+  for (let i = 0; i < 3; i++) {
+    const angle = ship.angle + (Math.random() - 0.5) * 0.5;
+    const speed = Math.random() * 80 + 40;
+    particles.push({
+      x: flameX, y: flameY,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 0.5 + Math.random() * 0.3,
+      color: `hsl(${30 + Math.random() * 30}, 100%, 60%)`
+    });
+  }
+}
+
+function stepPhysics(input) {
+  if (ship.status !== 'flying') return;
+
+  let { left, right, up } = input;
+
+  if (left) ship.angle -= TURN_RATE * PHYSICS_DT;
+  if (right) ship.angle += TURN_RATE * PHYSICS_DT;
+
+  if (up && ship.fuel > 0) {
+    engineFiring = true;
+    ship.vx += Math.sin(ship.angle) * ENGINE_THRUST * PHYSICS_DT;
+    ship.vy -= Math.cos(ship.angle) * ENGINE_THRUST * PHYSICS_DT;
+    ship.fuel -= FUEL_BURN * PHYSICS_DT;
+    if (ship.fuel < 0) ship.fuel = 0;
+  } else {
+    engineFiring = false;
+  }
+
+  ship.vy += GRAVITY * PHYSICS_DT;
+
+  ship.x += ship.vx * PHYSICS_DT;
+  ship.y += ship.vy * PHYSICS_DT;
+
+  const collision = checkCollision();
+  if (collision) {
+    if (checkLanding()) {
+      ship.status = 'landed';
+      ship.score = Math.floor(1000 + 10 * ship.fuel);
+      playLandingSound();
+    } else {
+      ship.status = 'crashed';
+      createExplosion(collision.x, collision.y);
+      playCrashSound();
+    }
+    stopEngineSound();
+  }
+
+  if (ship.x < 0 || ship.x > CANVAS_WIDTH || ship.y < 0) {
+    ship.status = 'crashed';
+    createExplosion(ship.x, ship.y);
+    playCrashSound();
+    stopEngineSound();
+  }
+}
+
+function update(dt) {
+  if (ship.status !== 'flying') {
+    updateParticles(dt);
+    return;
+  }
+
+  if (engineFiring) {
+    startEngineSound();
+    createFlame();
+  } else {
+    stopEngineSound();
+  }
+
+  updateParticles(dt);
+}
+
+function updateParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.life -= dt * 2;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+}
+
+function draw() {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  ctx.save();
+  ctx.scale(scale, scale);
+
+  ctx.strokeStyle = '#888';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(GROUND_POINTS[0][0], GROUND_POINTS[0][1]);
+  for (let i = 1; i < GROUND_POINTS.length; i++) {
+    ctx.lineTo(GROUND_POINTS[i][0], GROUND_POINTS[i][1]);
+  }
+  ctx.stroke();
+
+  ctx.fillStyle = '#5a5';
+  ctx.fillRect(PAD_X1, PAD_Y - 2, PAD_X2 - PAD_X1, 4);
+
+  if (ship.status === 'flying' || ship.status === 'landed') {
+    const cos = Math.cos(ship.angle);
+    const sin = Math.sin(ship.angle);
+    const halfW = SHIP_W / 2;
+    const halfH = SHIP_H / 2;
+
+    ctx.save();
+    ctx.translate(ship.x, ship.y);
+    ctx.rotate(ship.angle);
+
+    ctx.fillStyle = '#ccc';
+    ctx.fillRect(-halfW, -halfH, SHIP_W, SHIP_H);
+
+    ctx.fillStyle = '#f00';
+    ctx.beginPath();
+    ctx.moveTo(0, -halfH - 8);
+    ctx.lineTo(-6, -halfH + 4);
+    ctx.lineTo(6, -halfH + 4);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  for (const p of particles) {
+    ctx.fillStyle = p.color;
+    ctx.globalAlpha = p.life;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  if (ship.status === 'landed') {
+    ctx.fillStyle = '#5f5';
+    ctx.font = 'bold 48px monospace';
+    ctx.fillText('LANDED', CANVAS_WIDTH / 2 - 100, CANVAS_HEIGHT / 2);
+    ctx.fillStyle = '#fff';
+    ctx.font = '24px monospace';
+    ctx.fillText('Score: ' + ship.score, CANVAS_WIDTH / 2 - 60, CANVAS_HEIGHT / 2 + 40);
+  } else if (ship.status === 'crashed') {
+    ctx.fillStyle = '#f55';
+    ctx.font = 'bold 48px monospace';
+    ctx.fillText('CRASHED', CANVAS_WIDTH / 2 - 110, CANVAS_HEIGHT / 2);
+  }
+
+  ctx.restore();
+
+  drawHUD();
+}
+
+function drawHUD() {
+  ctx.fillStyle = '#fff';
+  ctx.font = '16px monospace';
+
+  ctx.fillText('Fuel: ' + Math.floor(ship.fuel), 10, 20);
+
+  const downColor = ship.vy <= MAX_DOWN_SPEED ? '#0f0' : '#f00';
+  ctx.fillStyle = downColor;
+  ctx.fillText('Down: ' + ship.vy.toFixed(1), 10, 40);
+
+  const sideColor = Math.abs(ship.vx) <= MAX_SIDE_SPEED ? '#0f0' : '#f00';
+  ctx.fillStyle = sideColor;
+  ctx.fillText('Side: ' + ship.vx.toFixed(1), 10, 60);
+
+  const angleDeg = ship.angle * 180 / Math.PI;
+  const angleColor = Math.abs(angleDeg) <= 10 ? '#0f0' : '#f00';
+  ctx.fillStyle = angleColor;
+  ctx.fillText('Angle: ' + angleDeg.toFixed(1), 10, 80);
+}
+
+function gameLoop() {
+  stepPhysics(keys);
+  update(PHYSICS_DT);
+  draw();
+  clockId = requestAnimationFrame(gameLoop);
+}
+
+document.addEventListener('keydown', e => {
+  initAudio();
+  if (e.code === 'ArrowLeft') keys.left = true;
+  if (e.code === 'ArrowRight') keys.right = true;
+  if (e.code === 'ArrowUp') keys.up = true;
+  if (e.code === 'KeyR') reset();
+});
+
+document.addEventListener('keyup', e => {
+  if (e.code === 'ArrowLeft') keys.left = false;
+  if (e.code === 'ArrowRight') keys.right = false;
+  if (e.code === 'ArrowUp') keys.up = false;
+});
+
+window.lander = {
+  state() {
+    return {
+      x: ship.x,
+      y: ship.y,
+      vx: ship.vx,
+      vy: ship.vy,
+      angle: ship.angle,
+      fuel: ship.fuel,
+      status: ship.status,
+      score: ship.score
+    };
+  },
+  reset: reset,
+  step(n, input) {
+    for (let i = 0; i < n; i++) {
+      stepPhysics(input || { left: false, right: false, up: false });
+    }
+  }
+};
+
+reset();
+gameLoop();
+})();
+</script>
+</body>
+</html>

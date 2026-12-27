@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>The Heist</title>
+    <style>
+        body {
+            font-family: 'Arial', sans-serif;
+            background-color: #111;
+            color: #eee;
+            margin: 0;
+            padding: 20px;
+            overflow: hidden;
+        }
+        
+        .vault-container {
+            max-width: 1000px;
+            margin: 0 auto;
+            position: relative;
+        }
+        
+        .vault-door {
+            width: 800px;
+            height: 500px;
+            margin: 0 auto;
+            background: linear-gradient(to bottom, #333, #111);
+            border-radius: 20px;
+            position: relative;
+            overflow: hidden;
+            box-shadow: 0 0 50px rgba(0, 0, 0, 0.8);
+        }
+        
+        .lock-display {
+            width: 700px;
+            height: 400px;
+            background-color: #222;
+            border: 10px solid #444;
+            border-radius: 10px;
+            margin: 20px auto;
+            position: relative;
+            overflow: hidden;
+        }
+        
+        .controls {
+            text-align: center;
+            margin: 20px 0;
+        }
+        
+        button {
+            background-color: #444;
+            color: white;
+            border: none;
+            padding: 10px 20px;
+            margin: 0 10px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            transition: background-color 0.2s;
+        }
+        
+        button:hover {
+            background-color: #555;
+        }
+        
+        button:disabled {
+            background-color: #333;
+            cursor: not-allowed;
+        }
+        
+        .lock-title {
+            text-align: center;
+            font-size: 24px;
+            margin: 10px 0;
+            color: #4af;
+        }
+        
+        .lock-description {
+            text-align: center;
+            font-size: 16px;
+            margin: 10px 0;
+            color: #aaa;
+        }
+        
+        .animation-area {
+            width: 100%;
+            height: 300px;
+            position: relative;
+            background-color: #111;
+            margin-top: 20px;
+        }
+        
+        .gold-display {
+            display: none;
+            text-align: center;
+            font-size: 48px;
+            color: gold;
+            margin-top: 50px;
+            animation: sparkle 2s infinite;
+        }
+        
+        @keyframes sparkle {
+            0%, 100% { text-shadow: 0 0 5px gold; }
+            50% { text-shadow: 0 0 20px gold; }
+        }
+        
+        .vault-open {
+            animation: openVault 2s forwards;
+        }
+        
+        @keyframes openVault {
+            0% { transform: perspective(1000px) rotateY(0deg); }
+            100% { transform: perspective(1000px) rotateY(-120deg); }
+        }
+        
+        .grid-cell {
+            width: 40px;
+            height: 40px;
+            border: 1px solid #444;
+            display: inline-block;
+            text-align: center;
+            line-height: 40px;
+            font-family: monospace;
+        }
+        
+        .laser-beam {
+            position: absolute;
+            height: 2px;
+            background: linear-gradient(to right, red, yellow);
+            transition: all 0.5s;
+        }
+        
+        .mirror {
+            position: absolute;
+            width: 30px;
+            height: 30px;
+            font-size: 24px;
+            text-align: center;
+            line-height: 30px;
+            color: cyan;
+        }
+        
+        .crates-grid {
+            display: grid;
+            gap: 2px;
+            background-color: #333;
+            padding: 10px;
+        }
+        
+        .crates-cell {
+            width: 30px;
+            height: 30px;
+            background-color: #222;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: monospace;
+        }
+        
+        .player { background-color: #4af; }
+        .crate { background-color: #f96; }
+        .target { background-color: #444; }
+        .wall { background-color: #555; }
+        
+        .guard {
+            position: absolute;
+            width: 20px;
+            height: 20px;
+            background-color: #f33;
+            border-radius: 50%;
+            transition: all 0.3s;
+        }
+        
+        .player-avatar {
+            position: absolute;
+            width: 20px;
+            height: 20px;
+            background-color: #4af;
+            border-radius: 50%;
+            transition: all 0.3s;
+        }
+        
+        .mute-button {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            width: 40px;
+            height: 40px;
+            background-color: #444;
+            border: none;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <div class="vault-container">
+        <h1 style="text-align: center; color: #4af;">THE HEIST</h1>
+        
+        <div class="controls">
+            <button id="play">Play</button>
+            <button id="pause">Pause</button>
+            <button id="skip">Skip</button>
+            <button id="restart">Restart</button>
+        </div>
+        
+        <div class="vault-door" id="vaultDoor">
+            <div class="lock-display" id="lockDisplay">
+                <div class="lock-title" id="lockTitle">Preparing...</div>
+                <div class="lock-description" id="lockDescription">Click Play to begin the heist</div>
+                <div class="animation-area" id="animationArea"></div>
+            </div>
+        </div>
+        
+        <div class="gold-display" id="goldDisplay">
+            🏆 VAULT OPEN! 💰
+        </div>
+    </div>
+    
+    <button class="mute-button" id="muteButton">🔊</button>
+    
+    <script src="crack.js"></script>
+    <script>
+        // Lock data - samples from samples.json
+        const locks = [
+            {type: "keypad", seen: [4739,5785,7439,4124,789,1751,3501,1501,2362,1378]},
+            {type: "cipher", text: "SSPW SS MB ZVP FRCNN GH YRUB LQJ PCLTU EKK ZLGJSC. GU BZW CSLU ZVP UKR NRGH, LQJ DWHGGP GU BZW HFTQM MZXX PCRZVPU."},
+            {type: "dials", n: 4, grid: [[1,4,3,0],[1,0,3,2],[3,0,1,0],[2,1,1,0]]},
+            {type: "picture", rows: [[6],[6],[5],[3],[2,3],[1,3],[2],[]], cols: [[6],[5],[4],[3],[3],[2,3],[3],[2]]},
+            {type: "lasers", grid: ["**....","...#..","......","##...","*.....","......"], mirrors: 3},
+            {type: "guards", grid: ["#########","#S......#","#..#....#","##......#","##.#.####","#..#....#","#.......#","#.#....E#","#########"], guards: [{"path":[[5,4],[5,5],[5,6],[5,7],[5,6],[5,5]]},{"path":[[3,4],[4,4],[5,4],[6,4],[7,4],[6,4],[5,4],[4,4]]}]},
+            {type: "crates", grid: ["#######","#   # #","# .   #","#  $$ #","#  .@ #","#   # #","#######"]},
+            {type: "loot", weight: 158, volume: 114, items: [{"w":30,"v":12,"gold":156},{"w":31,"v":36,"gold":235},{"w":43,"v":17,"gold":198},{"w":25,"v":63,"gold":361},{"w":50,"v":21,"gold":231},{"w":60,"v":37,"gold":362},{"w":30,"v":31,"gold":234},{"w":47,"v":10,"gold":226}]}
+        ];
+        
+        // Animation state
+        let currentLock = -1;
+        let isPlaying = false;
+        let isMuted = false;
+        let animationTimeout = null;
+        let audioContext = null;
+        let oscillator = null;
+        let gainNode = null;
+        
+        // DOM elements
+        const lockTitle = document.getElementById('lockTitle');
+        const lockDescription = document.getElementById('lockDescription');
+        const animationArea = document.getElementById('animationArea');
+        const vaultDoor = document.getElementById('vaultDoor');
+        const goldDisplay = document.getElementById('goldDisplay');
+        
+        // Button handlers
+        document.getElementById('play').addEventListener('click', () => {
+            if (!isPlaying) {
+                isPlaying = true;
+                if (currentLock === -1) {
+                    startHeist();
+                } else {
+                    continueHeist();
+                }
+            }
+        });
+        
+        document.getElementById('pause').addEventListener('click', () => {
+            isPlaying = false;
+            if (animationTimeout) {
+                clearTimeout(animationTimeout);
+                animationTimeout = null;
+            }
+            if (oscillator) {
+                oscillator.stop();
+                oscillator = null;
+            }
+        });
+        
+        document.getElementById('skip').addEventListener('click', () => {
+            if (animationTimeout) {
+                clearTimeout(animationTimeout);
+                animationTimeout = null;
+            }
+            if (oscillator) {
+                oscillator.stop();
+                oscillator = null;
+            }
+            continueHeist();
+        });
+        
+        document.getElementById('restart').addEventListener('click', () => {
+            if (animationTimeout) {
+                clearTimeout(animationTimeout);
+                animationTimeout = null;
+            }
+            if (oscillator) {
+                oscillator.stop();
+                oscillator = null;
+            }
+            currentLock = -1;
+            isPlaying = false;
+            lockTitle.textContent = 'Preparing...';
+            lockDescription.textContent = 'Click Play to begin the heist';
+            animationArea.innerHTML = '';
+            vaultDoor.classList.remove('vault-open');
+            goldDisplay.style.display = 'none';
+        });
+        
+        document.getElementById('muteButton').addEventListener('click', () => {
+            isMuted = !isMuted;
+            document.getElementById('muteButton').textContent = isMuted ? '🔈' : '🔊';
+            if (isMuted && oscillator) {
+                oscillator.stop();
+                oscillator = null;
+            }
+        });
+        
+        // Initialize audio context on first user interaction
+        function initAudio() {
+            if (!audioContext) {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            }
+        }
+        
+        // Play sound
+        function playSound(freq, duration) {
+            if (isMuted) return;
+            
+            initAudio();
+            
+            if (oscillator) {
+                oscillator.stop();
+            }
+            
+            oscillator = audioContext.createOscillator();
+            gainNode = audioContext.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioContext.destination);
+            
+            oscillator.frequency.value = freq;
+            gainNode.gain.value = 0.1;
+            
+            oscillator.start();
+            oscillator.stop(audioContext.currentTime + duration);
+        }
+        
+        // Start the heist
+        function startHeist() {
+            currentLock = 0;
+            showLock(currentLock);
+        }
+        
+        // Continue to next lock
+        function continueHeist() {
+            if (currentLock < locks.length - 1) {
+                currentLock++;
+                showLock(currentLock);
+            } else {
+                // All locks opened!
+                lockTitle.textContent = 'VAULT OPEN!';
+                lockDescription.textContent = 'The gold is yours!';
+                animationArea.innerHTML = '';
+                vaultDoor.classList.add('vault-open');
+                goldDisplay.style.display = 'block';
+                playSound(800, 2);
+                isPlaying = false;
+            }
+        }
+        
+        // Show a lock and its animation
+        function showLock(lockIndex) {
+            const lock = locks[lockIndex];
+            lockTitle.textContent = `Lock ${lockIndex + 1}: ${lock.type.toUpperCase()}`;
+            lockDescription.textContent = 'Cracking...';
+            animationArea.innerHTML = '';
+            
+            // Solve the lock
+            setTimeout(() => {
+                try {
+                    const startTime = Date.now();
+                    const answer = crack(lock);
+                    const endTime = Date.now();
+                    
+                    lockDescription.textContent = `Solved in ${(endTime - startTime)}ms`;
+                    
+                    // Animate the solution
+                    animateSolution(lock, answer);
+                    
+                } catch (error) {
+                    lockDescription.textContent = `ERROR: ${error.message}`;
+                    animationArea.innerHTML = `<div style="color: red; text-align: center;">Failed to crack lock</div>`;
+                }
+            }, 100);
+        }
+        
+        // Animate the solution for each lock type
+        function animateSolution(lock, answer) {
+            playSound(440, 0.5);
+            
+            switch (lock.type) {
+                case 'keypad':
+                    animateKeypad(lock, answer);
+                    break;
+                case 'cipher':
+                    animateCipher(lock, answer);
+                    break;
+                case 'dials':
+                    animateDials(lock, answer);
+                    break;
+                case 'picture':
+                    animatePicture(lock, answer);
+                    break;
+                case 'lasers':
+                    animateLasers(lock, answer);
+                    break;
+                case 'guards':
+                    animateGuards(lock, answer);
+                    break;
+                case 'crates':
+                    animateCrates(lock, answer);
+                    break;
+                case 'loot':
+                    animateLoot(lock, answer);
+                    break;
+            }
+            
+            // Move to next lock after animation
+            if (isPlaying) {
+                animationTimeout = setTimeout(continueHeist, 8000);
+            }
+        }
+        
+        function animateKeypad(lock, answer) {
+            animationArea.innerHTML = `
+                <div style="text-align: center; font-family: monospace; font-size: 24px;">
+                    <div>Last seen: ${lock.seen.slice(-3).join(', ')}</div>
+                    <div style="margin-top: 20px; color: #4af;">Next codes: ${answer.join(', ')}</div>
+                    <div style="margin-top: 20px;">
+                        ${answer.map((code, i) => 
+                            `<div style="display: inline-block; width: 100px; height: 60px; margin: 10px; 
+                                        background-color: #333; border: 2px solid #4af; border-radius: 5px;
+                                        line-height: 60px; font-size: 24px;">${code}</div>`
+                        ).join('')}
+                    </div>
+                </div>
+            `;
+        }
+        
+        function animateCipher(lock, answer) {
+            animationArea.innerHTML = `
+                <div style="text-align: center;">
+                    <div style="font-size: 14px; margin-bottom: 10px;">Ciphertext:</div>
+                    <div style="background-color: #333; padding: 10px; margin-bottom: 20px; 
+                                max-height: 100px; overflow-y: auto;">${lock.text}</div>
+                    <div style="font-size: 14px; margin-bottom: 10px; color: #4af;">Plaintext:</div>
+                    <div style="background-color: #333; padding: 10px; color: #4af;
+                                max-height: 100px; overflow-y: auto;">${answer}</div>
+                </div>
+            `;
+        }
+        
+        function animateDials(lock, answer) {
+            const n = lock.n;
+            const grid = lock.grid;
+            
+            let html = '<div style="text-align: center;">';
+            html += '<div style="font-size: 16px; margin-bottom: 10px;">Presses needed:</div>';
+            html += '<div style="display: inline-block;">';
+            
+            for (let i = 0; i < n; i++) {
+                for (let j = 0; j < n; j++) {
+                    html += `<div class="grid-cell" style="background-color: #333;">${answer[i][j]}</div>`;
+                }
+                html += '<div style="clear: both;"></div>';
+            }
+            
+            html += '</div></div>';
+            animationArea.innerHTML = html;
+        }
+        
+        function animatePicture(lock, answer) {
+            let html = '<div style="text-align: center;">';
+            html += '<div style="font-size: 16px; margin-bottom: 10px;">Nonogram solution:</div>';
+            html += '<div style="display: inline-block; font-family: monospace; background-color: #333; padding: 10px;">';
+            
+            answer.forEach(row => {
+                html += `<div>${row}</div>`;
+            });
+            
+            html += '</div></div>';
+            animationArea.innerHTML = html;
+        }
+        
+        function animateLasers(lock, answer) {
+            const grid = lock.grid;
+            const height = grid.length;
+            const width = grid[0].length;
+            
+            animationArea.innerHTML = `
+                <div style="text-align: center;">
+                    <div style="font-size: 16px; margin-bottom: 10px;">Mirror placement:</div>
+                    <div style="position: relative; display: inline-block;">
+                        ${grid.map((row, i) => 
+                            `<div style="height: 30px;">` + 
+                            row.split('').map((cell, j) => {
+                                const mirror = answer.find(m => m[0] === i && m[1] === j);
+                                return `<span class="grid-cell" style="width: 30px; height: 30px; display: inline-block;
+                                            background-color: ${cell === '#' ? '#555' : cell === '*' ? '#f96' : '#222'};">` +
+                                    (mirror ? mirror[2] : cell) +
+                                    `</span>`;
+                            }).join('') + 
+                            `</div>`
+                        ).join('')}
+                    </div>
+                </div>
+            `;
+        }
+        
+        function animateGuards(lock, answer) {
+            animationArea.innerHTML = `
+                <div style="text-align: center;">
+                    <div style="font-size: 16px; margin-bottom: 10px;">Escape path (${answer.length} moves):</div>
+                    <div style="background-color: #333; padding: 10px; max-height: 150px; overflow-y: auto;">${answer}</div>
+                </div>
+            `;
+        }
+        
+        function animateCrates(lock, answer) {
+            animationArea.innerHTML = `
+                <div style="text-align: center;">
+                    <div style="font-size: 16px; margin-bottom: 10px;">Moves (${answer.length} steps):</div>
+                    <div style="background-color: #333; padding: 10px; max-height: 150px; overflow-y: auto;">${answer}</div>
+                </div>
+            `;
+        }
+        
+        function animateLoot(lock, answer) {
+            const items = lock.items;
+            
+            let html = '<div style="text-align: center;">';
+            html += '<div style="font-size: 16px; margin-bottom: 10px;">Selected items:</div>';
+            html += '<div style="background-color: #333; padding: 10px; display: inline-block;">';
+            
+            answer.forEach(idx => {
+                const item = items[idx];
+                html += `<div>Item ${idx}: w=${item.w}, v=${item.v}, gold=${item.gold}</div>`;
+            });
+            
+            const totalWeight = answer.reduce((sum, idx) => sum + items[idx].w, 0);
+            const totalVolume = answer.reduce((sum, idx) => sum + items[idx].v, 0);
+            const totalGold = answer.reduce((sum, idx) => sum + items[idx].gold, 0);
+            
+            html += `<div style="margin-top: 10px; color: #4af;">Total: w=${totalWeight}/${lock.weight}, v=${totalVolume}/${lock.volume}, gold=${totalGold}</div>`;
+            
+            html += '</div></div>';
+            animationArea.innerHTML = html;
+        }
+    </script>
+</body>
+</html>

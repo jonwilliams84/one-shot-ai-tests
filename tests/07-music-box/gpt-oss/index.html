@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Music Box</title>
+<style>
+  body {font-family: sans-serif; margin: 20px; background:#f9f9f9;}
+  #controls {margin-bottom: 10px;}
+  button {padding: 5px 12px; margin-right: 10px;}
+  label {margin-right: 12px;}
+  canvas {border: 1px solid #333; background:#fff; display:block;}
+</style>
+</head>
+<body>
+<div id="controls">
+  <button id="playBtn">Play</button>
+  <label><input type="checkbox" id="muteLead" checked> Lead</label>
+  <label><input type="checkbox" id="muteBass" checked> Bass</label>
+  <label><input type="checkbox" id="muteKick" checked> Kick</label>
+  <label><input type="checkbox" id="muteSnare" checked> Snare</label>
+  <label><input type="checkbox" id="muteHat" checked> Hi‑Hat</label>
+</div>
+<canvas id="roll" width="800" height="170"></canvas>
+<script>
+/*** Constants ***/
+const BPM = 120;
+const BEAT_SEC = 60 / BPM; // 0.5 seconds per beat
+const BARS = 8;
+const BEATS_PER_BAR = 4;
+const TOTAL_BEATS = BARS * BEATS_PER_BAR; // 32
+const TOTAL_SEC = BARS * BEATS_PER_BAR * BEAT_SEC; // 16 seconds
+
+/*** Utility: note name → frequency ***/
+function noteToFreq(note) {
+  if (!note) return null;
+  const m = note.match(/^([A-G])(#?)(\d)$/);
+  if (!m) return null;
+  const [, pitch, sharp, octaveStr] = m;
+  const octave = parseInt(octaveStr, 10);
+  const name = pitch + (sharp ? '#' : '');
+  const semitoneMap = {
+    'C':0,'C#':1,'D':2,'D#':3,'E':4,'F':5,'F#':6,'G':7,'G#':8,'A':9,'A#':10,'B':11
+  };
+  const semitone = semitoneMap[name];
+  const midi = (octave + 1) * 12 + semitone; // MIDI note number
+  return 440 * Math.pow(2, (midi - 69) / 12);
+}
+
+/*** Score data ***/
+// Lead – each entry: [note, beats]
+const leadSpec = [
+  [["E5",1],["G5",0.5],["A5",0.5],["B5",1],["A5",1]],
+  [["G5",1.5],["E5",0.5],["D5",1],["R",1]],
+  [["C5",1],["E5",0.5],["G5",0.5],["A5",1],["G5",1]],
+  [["F#5",2],["D5",1],["R",1]],
+  [["E5",1],["G5",0.5],["A5",0.5],["B5",1],["D6",1]],
+  [["C6",1.5],["B5",0.5],["A5",1],["R",1]],
+  [["G5",0.5],["A5",0.5],["B5",1],["F#5",1],["D5",1]],
+  [["E5",3],["R",1]]
+];
+
+// Bass – one note per beat (4 per bar)
+const bassSpec = [
+  ["E2","E2","B2","E2"],
+  ["G2","G2","D3","G2"],
+  ["C3","C3","G2","C3"],
+  ["D3","D3","A2","D3"],
+  ["E2","E2","B2","E2"],
+  ["A2","A2","E3","A2"],
+  ["G2","G2","D3","D3"],
+  ["E2","B2","E2","R"]
+];
+
+// Generate concrete note objects (start time in seconds, duration in seconds)
+const leadNotes = [];
+let t = 0;
+leadSpec.forEach(bar => {
+  bar.forEach(([n, beats]) => {
+    const dur = beats * BEAT_SEC;
+    if (n !== "R") {
+      leadNotes.push({part:"lead", note:n, start:t, duration:dur});
+    }
+    t += dur;
+  });
+});
+
+const bassNotes = [];
+let tb = 0;
+bassSpec.forEach(bar => {
+  bar.forEach(n => {
+    const dur = BEAT_SEC;
+    if (n !== "R") {
+      bassNotes.push({part:"bass", note:n, start:tb, duration:dur});
+    }
+    tb += dur;
+  });
+});
+
+// Drum patterns
+const kickNotes = [];
+const snareNotes = [];
+for (let bar = 0; bar < BARS; bar++) {
+  const barStart = bar * BEATS_PER_BAR * BEAT_SEC;
+  // Kick on beats 1 and 3 (beat indices 0 & 2)
+  kickNotes.push({part:"kick", start: barStart + 0 * BEAT_SEC, duration:0.12});
+  kickNotes.push({part:"kick", start: barStart + 2 * BEAT_SEC, duration:0.12});
+  // Snare on beats 2 and 4 (beat indices 1 & 3)
+  snareNotes.push({part:"snare", start: barStart + 1 * BEAT_SEC, duration:0.12});
+  snareNotes.push({part:"snare", start: barStart + 3 * BEAT_SEC, duration:0.12});
+}
+
+// Closed hi‑hat every half‑beat (every 0.25 s)
+const hatNotes = [];
+for (let when = 0; when < TOTAL_SEC; when += BEAT_SEC / 2) {
+  hatNotes.push({part:"hat", start: when, duration:0.06});
+}
+
+// Combine for visualisation
+const allNotes = [...leadNotes, ...bassNotes, ...kickNotes, ...snareNotes, ...hatNotes];
+
+/*** Visualisation ***/
+const canvas = document.getElementById('roll');
+const ctx = canvas.getContext('2d');
+const CW = canvas.width;
+const CH = canvas.height;
+
+// Mapping part → Y position (top of its row)
+const partY = {lead:10, bass:40, kick:70, snare:100, hat:130};
+const NOTE_HEIGHT = 15;
+
+const colors = {
+  lead:    'rgba(255,0,0,0.5)',    leadActive:    'rgba(255,0,0,1)',
+  bass:    'rgba(0,0,255,0.5)',    bassActive:    'rgba(0,0,255,1)',
+  kick:    'rgba(0,150,0,0.5)',    kickActive:    'rgba(0,200,0,0.8)',
+  snare:   'rgba(150,0,150,0.5)',  snareActive:   'rgba(200,0,200,0.8)',
+  hat:     'rgba(0,0,0,0.5)',      hatActive:     'rgba(0,0,0,0.8)'
+};
+
+// Pre‑compute visual rectangles
+const visualNotes = allNotes.map(n => {
+  const x = n.start / TOTAL_SEC * CW;
+  const w = n.duration / TOTAL_SEC * CW;
+  const y = partY[n.part];
+  const base = colors[n.part];
+  const active = colors[n.part + 'Active'];
+  return {...n, x, y, w, h: NOTE_HEIGHT, base, active};
+});
+
+function drawStatic() {
+  // Grid – one vertical line per bar
+  ctx.strokeStyle = '#ddd';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= BARS; i++) {
+    const x = i * CW / BARS;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, CH);
+    ctx.stroke();
+  }
+  // Notes (non‑active colour)
+  visualNotes.forEach(v => {
+    ctx.fillStyle = v.base;
+    ctx.fillRect(v.x, v.y, v.w, v.h);
+  });
+}
+
+function drawFrame(elapsed) {
+  ctx.clearRect(0, 0, CW, CH);
+  // grid
+  ctx.strokeStyle = '#ddd';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= BARS; i++) {
+    const x = i * CW / BARS;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, CH);
+    ctx.stroke();
+  }
+  // notes – highlight active ones
+  visualNotes.forEach(v => {
+    const active = (elapsed >= v.start && elapsed < v.start + v.duration);
+    ctx.fillStyle = active ? v.active : v.base;
+    ctx.fillRect(v.x, v.y, v.w, v.h);
+  });
+  // playhead
+  const headX = elapsed / TOTAL_SEC * CW;
+  ctx.strokeStyle = 'black';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(headX, 0);
+  ctx.lineTo(headX, CH);
+  ctx.stroke();
+}
+
+/*** Audio synthesis ***/
+// Per‑part base volumes (before mute)
+const partVolumes = {lead:1, bass:0.7, kick:0.8, snare:0.6, hat:0.5};
+
+let audioCtx = null;
+let masterGain = null;
+let partGains = {};
+let startTime = 0; // audioCtx.currentTime when playback started
+let playing = false;
+
+function createGain(part) {
+  const g = audioCtx.createGain();
+  g.gain.value = partVolumes[part];
+  g.connect(masterGain);
+  partGains[part] = g;
+  return g;
+}
+
+function scheduleLead(ctx, offset, outGain) {
+  leadNotes.forEach(n => {
+    const freq = noteToFreq(n.note);
+    const when = offset + n.start;
+    const dur = n.duration;
+    const osc = ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.value = freq;
+    const env = ctx.createGain();
+    const attack = 0.02;
+    const release = 0.05;
+    const sustain = 0.4;
+    env.gain.setValueAtTime(0, when);
+    env.gain.linearRampToValueAtTime(sustain, when + attack);
+    env.gain.setValueAtTime(sustain, when + dur - release);
+    env.gain.linearRampToValueAtTime(0, when + dur);
+    osc.connect(env);
+    env.connect(outGain);
+    osc.start(when);
+    osc.stop(when + dur + 0.1);
+  });
+}
+
+function scheduleBass(ctx, offset, outGain) {
+  bassNotes.forEach(n => {
+    const freq = noteToFreq(n.note);
+    const when = offset + n.start;
+    const dur = n.duration;
+    const osc = ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.value = freq;
+    const env = ctx.createGain();
+    const attack = 0.02;
+    const release = 0.05;
+    const sustain = 0.3;
+    env.gain.setValueAtTime(0, when);
+    env.gain.linearRampToValueAtTime(sustain, when + attack);
+    env.gain.setValueAtTime(sustain, when + dur - release);
+    env.gain.linearRampToValueAtTime(0, when + dur);
+    osc.connect(env);
+    env.connect(outGain);
+    osc.start(when);
+    osc.stop(when + dur + 0.1);
+  });
+}
+
+function scheduleKick(ctx, offset, outGain) {
+  kickNotes.forEach(n => {
+    const when = offset + n.start;
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(150, when);
+    osc.frequency.exponentialRampToValueAtTime(60, when + 0.1);
+    const env = ctx.createGain();
+    // tiny attack to avoid click
+    env.gain.setValueAtTime(0, when);
+    env.gain.linearRampToValueAtTime(1, when + 0.01);
+    // decay/release
+    env.gain.exponentialRampToValueAtTime(0.001, when + 0.2);
+    osc.connect(env);
+    env.connect(outGain);
+    osc.start(when);
+    osc.stop(when + 0.5);
+  });
+}
+
+function scheduleSnare(ctx, offset, outGain) {
+  snareNotes.forEach(n => {
+    const when = offset + n.start;
+    const bufferSize = ctx.sampleRate * 0.2; // 200 ms noise burst
+    const noiseBuf = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1800;
+    filter.Q.value = 1;
+    const env = ctx.createGain();
+    // slight attack to avoid click
+    env.gain.setValueAtTime(0, when);
+    env.gain.linearRampToValueAtTime(0.8, when + 0.005);
+    env.gain.exponentialRampToValueAtTime(0.001, when + 0.2);
+    noise.connect(filter);
+    filter.connect(env);
+    env.connect(outGain);
+    noise.start(when);
+    noise.stop(when + 0.2);
+  });
+}
+
+function scheduleHat(ctx, offset, outGain) {
+  hatNotes.forEach(n => {
+    const when = offset + n.start;
+    const bufferSize = ctx.sampleRate * 0.1; // 100 ms noise burst
+    const noiseBuf = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuf;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 7000;
+    const env = ctx.createGain();
+    // quick attack to avoid click
+    env.gain.setValueAtTime(0, when);
+    env.gain.linearRampToValueAtTime(0.5, when + 0.002);
+    env.gain.exponentialRampToValueAtTime(0.001, when + 0.05);
+    noise.connect(filter);
+    filter.connect(env);
+    env.connect(outGain);
+    noise.start(when);
+    noise.stop(when + 0.05);
+  });
+}
+
+/*** Playback control ***/
+function startAudio(){
+  if (playing) return;
+  playing = true;
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  masterGain = audioCtx.createGain();
+  masterGain.gain.value = 0.5; // keep headroom
+  masterGain.connect(audioCtx.destination);
+  // create per‑part gains and connect
+  createGain('lead');
+  createGain('bass');
+  createGain('kick');
+  createGain('snare');
+  createGain('hat');
+  // Apply UI mute state
+  updateAllMutes();
+  // Schedule many loops ahead (128 loops ≈ 34 min)
+  const loops = 128;
+  for (let i = 0; i < loops; i++) {
+    const off = i * TOTAL_SEC;
+    scheduleLead(audioCtx, off, partGains.lead);
+    scheduleBass(audioCtx, off, partGains.bass);
+    scheduleKick(audioCtx, off, partGains.kick);
+    scheduleSnare(audioCtx, off, partGains.snare);
+    scheduleHat(audioCtx, off, partGains.hat);
+  }
+  // Ensure the context is running (required on some browsers)
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  startTime = audioCtx.currentTime;
+  requestAnimationFrame(drawLoop);
+}
+
+function stopAudio(){
+  if (!playing) return;
+  playing = false;
+  if (audioCtx) {
+    audioCtx.close();
+    audioCtx = null;
+  }
+}
+
+function toggleAudio(){
+  if (playing) stopAudio(); else startAudio();
+}
+
+/*** UI event handlers ***/
+document.getElementById('playBtn').addEventListener('click', toggleAudio);
+document.addEventListener('keydown', e => {
+  if (e.code === 'Space' && e.target === document.body) {
+    e.preventDefault();
+    toggleAudio();
+  }
+});
+
+function updateMute(part, enabled){
+  const g = partGains[part];
+  if (!g) return;
+  g.gain.setValueAtTime(enabled ? partVolumes[part] : 0, audioCtx.currentTime);
+}
+function updateAllMutes(){
+  updateMute('lead',   document.getElementById('muteLead').checked);
+  updateMute('bass',   document.getElementById('muteBass').checked);
+  updateMute('kick',   document.getElementById('muteKick').checked);
+  updateMute('snare',  document.getElementById('muteSnare').checked);
+  updateMute('hat',    document.getElementById('muteHat').checked);
+}
+['muteLead','muteBass','muteKick','muteSnare','muteHat'].forEach(id => {
+  document.getElementById(id).addEventListener('change', () => {
+    const part = id.replace('mute','').toLowerCase();
+    updateMute(part, document.getElementById(id).checked);
+  });
+});
+
+/*** Animation loop ***/
+function drawLoop(){
+  if (!playing) return; // stop when playback stopped
+  const now = audioCtx.currentTime;
+  const elapsed = (now - startTime) % TOTAL_SEC;
+  drawFrame(elapsed);
+  requestAnimationFrame(drawLoop);
+}
+
+/*** Offline render (test hook) ***/
+window.musicbox = {
+  render: async function(parts){
+    const wanted = (Array.isArray(parts) && parts.length) ? parts : ['lead','bass','kick','snare','hat'];
+    const offline = new OfflineAudioContext(2, 44100 * TOTAL_SEC, 44100);
+    const master = offline.createGain();
+    master.gain.value = 0.5;
+    master.connect(offline.destination);
+    // create per‑part gains with appropriate base volumes
+    const gains = {};
+    ['lead','bass','kick','snare','hat'].forEach(p => {
+      const g = offline.createGain();
+      g.gain.value = wanted.includes(p) ? partVolumes[p] : 0;
+      g.connect(master);
+      gains[p] = g;
+    });
+    // schedule parts that are requested
+    if (wanted.includes('lead')) scheduleLead(offline, 0, gains.lead);
+    if (wanted.includes('bass')) scheduleBass(offline, 0, gains.bass);
+    if (wanted.includes('kick')) scheduleKick(offline, 0, gains.kick);
+    if (wanted.includes('snare')) scheduleSnare(offline, 0, gains.snare);
+    if (wanted.includes('hat')) scheduleHat(offline, 0, gains.hat);
+    const buffer = await offline.startRendering();
+    return buffer;
+  }
+};
+
+/*** Initial draw (static) ***/
+drawStatic();
+</script>
+</body>
+</html>

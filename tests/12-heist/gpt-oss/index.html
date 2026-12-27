@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>The Heist</title>
+    <style>
+        body { font-family: Arial, sans-serif; background: #222; color: #eee; text-align: center; margin: 0; padding: 0; }
+        #display { margin: 20px auto; width: 80%; max-width: 600px; min-height: 120px; font-family: monospace; white-space: pre; font-size: 1.2em; }
+        button { margin: 5px; padding: 8px 12px; font-size: 1em; }
+    </style>
+</head>
+<body>
+    <h1>The Heist</h1>
+    <div id="display">Press Play to start the film.</div>
+    <button id="playBtn">Play</button>
+    <button id="pauseBtn">Pause</button>
+    <button id="skipBtn">Skip</button>
+    <button id="restartBtn">Restart</button>
+    <button id="muteBtn">Mute</button>
+
+    <script src="crack.js"></script>
+    <script>
+        (function () {
+            // Simple demo locks – one of each type.
+            const locks = [
+                { "type": "keypad", "seen": [5, 17, 41, 89, 84, 74, 54, 14, 35, 77] },
+                { "type": "cipher", "text": "JSOPQ KRVNR" },
+                { "type": "dials", "n": 2, "grid": [[0, 0], [0, 0]] },
+                { "type": "picture", "rows": [[1], [1], [5], [1], [1]], "cols": [[1], [1], [5], [1], [1]] },
+                { "type": "lasers", "grid": ["...", ".*.", "..."], "mirrors": 1 },
+                { "type": "guards", "grid": ["S..", "...", "..E"], "guards": [{ "path": [[0, 2]] }] },
+                { "type": "crates", "grid": ["####", "#@ #", "# $.", "####"] },
+                { "type": "loot", "weight": 10, "volume": 10, "items": [
+                    { "w": 5, "v": 5, "gold": 10 },
+                    { "w": 4, "v": 6, "gold": 12 },
+                    { "w": 7, "v": 3, "gold": 14 },
+                    { "w": 2, "v": 2, "gold": 5 }
+                ] }
+            ];
+
+            const display = document.getElementById('display');
+            const playBtn = document.getElementById('playBtn');
+            const pauseBtn = document.getElementById('pauseBtn');
+            const skipBtn = document.getElementById('skipBtn');
+            const restartBtn = document.getElementById('restartBtn');
+            const muteBtn = document.getElementById('muteBtn');
+
+            let idx = 0;
+            let playing = false;
+            let paused = false;
+            let timer = null;
+            let audioCtx = null;
+            let gainNode = null;
+            let muted = false;
+
+            function initAudio() {
+                if (!audioCtx) {
+                    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                    gainNode = audioCtx.createGain();
+                    gainNode.connect(audioCtx.destination);
+                }
+            }
+
+            function beep() {
+                if (muted) return;
+                initAudio();
+                const osc = audioCtx.createOscillator();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(440, audioCtx.currentTime);
+                osc.connect(gainNode);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.05);
+            }
+
+            function showLock(lock) {
+                display.textContent = 'Opening lock ' + (idx + 1) + ' ...';
+                beep();
+                setTimeout(() => {
+                    const answer = crack(lock);
+                    animateAnswer(answer);
+                }, 800);
+            }
+
+            function animateAnswer(answer) {
+                const str = typeof answer === 'object' ? JSON.stringify(answer) : String(answer);
+                display.textContent = '';
+                let i = 0;
+                const interval = setInterval(() => {
+                    display.textContent += str[i];
+                    i++;
+                    if (i >= str.length) {
+                        clearInterval(interval);
+                        timer = setTimeout(nextLock, 2000);
+                    }
+                }, 30);
+            }
+
+            function nextLock() {
+                if (!playing) return;
+                if (idx >= locks.length) {
+                    display.textContent = 'All locks opened! The vault doors swing open.';
+                    playing = false;
+                    return;
+                }
+                showLock(locks[idx]);
+                idx++;
+            }
+
+            playBtn.onclick = () => {
+                if (!playing) {
+                    playing = true;
+                    paused = false;
+                    idx = 0;
+                    nextLock();
+                } else if (paused) {
+                    paused = false;
+                    nextLock();
+                }
+            };
+            pauseBtn.onclick = () => {
+                paused = true;
+                if (timer) { clearTimeout(timer); timer = null; }
+            };
+            skipBtn.onclick = () => {
+                if (timer) { clearTimeout(timer); timer = null; }
+                nextLock();
+            };
+            restartBtn.onclick = () => {
+                if (timer) { clearTimeout(timer); timer = null; }
+                idx = 0;
+                if (!playing) playing = true;
+                paused = false;
+                nextLock();
+            };
+            muteBtn.onclick = () => {
+                muted = !muted;
+                muteBtn.textContent = muted ? 'Unmute' : 'Mute';
+            };
+        })();
+    </script>
+</body>
+</html>
+

@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chaos Synth Drum Machine</title>
+    <style>
+        :root {
+            --bg-color: #0f0f12;
+            --panel-color: #1a1a20;
+            --accent-color: #00ffcc;
+            --text-color: #e0e0e0;
+            --inactive-color: #333;
+            --kick-color: #ff4d4d;
+            --snare-color: #4dff88;
+            --hat-color: #4da6ff;
+            --synth-color: #d44dff;
+        }
+
+        body {
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            margin: 0;
+            overflow-x: hidden;
+        }
+
+        .machine-container {
+            background-color: var(--panel-color);
+            padding: 30px;
+            border-radius: 20px;
+            box-shadow: 0 20px 50px rgba(0,0,0,0.5), 0 0 20px rgba(0, 255, 204, 0.1);
+            border: 1px solid #333;
+            max-width: 900px;
+            width: 95%;
+        }
+
+        h1 {
+            text-align: center;
+            margin-top: 0;
+            letter-spacing: 4px;
+            text-transform: uppercase;
+            color: var(--accent-color);
+            text-shadow: 0 0 10px var(--accent-color);
+        }
+
+        .controls {
+            display: flex;
+            gap: 20px;
+            justify-content: center;
+            align-items: center;
+            margin-bottom: 30px;
+            flex-wrap: wrap;
+        }
+
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        button {
+            background: transparent;
+            color: var(--text-color);
+            border: 2px solid var(--accent-color);
+            padding: 10px 20px;
+            cursor: pointer;
+            font-weight: bold;
+            text-transform: uppercase;
+            transition: all 0.2s;
+            border-radius: 5px;
+        }
+
+        button:hover {
+            background: var(--accent-color);
+            color: var(--bg-color);
+            box-shadow: 0 0 15px var(--accent-color);
+        }
+
+        button.active {
+            background: var(--accent-color);
+            color: var(--bg-color);
+        }
+
+        input[type="range"] {
+            accent-color: var(--accent-color);
+            cursor: pointer;
+        }
+
+        .grid {
+            display: grid;
+            grid-template-columns: 100px repeat(8, 1fr);
+            gap: 10px;
+            margin-bottom: 30px;
+        }
+
+        .row-label {
+            display: flex;
+            align-items: center;
+            font-weight: bold;
+            text-transform: uppercase;
+            font-size: 0.8rem;
+        }
+
+        .step {
+            aspect-ratio: 1/1;
+            background: var(--inactive-color);
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            transition: background 0.1s;
+        }
+
+        .step.active {
+            box-shadow: 0 0 10px currentColor;
+        }
+
+        .step[data-instrument="kick"].active { background-color: var(--kick-color); color: var(--kick-color); }
+        .step[data-instrument="snare"].active { background-color: var(--snare-color); color: var(--snare-color); }
+        .step[data-instrument="hat"].active { background-color: var(--hat-color); color: var(--hat-color); }
+        .step[data-instrument="synth"].active { background-color: var(--synth-color); color: var(--synth-color); }
+
+        .step.playing {
+            border: 2px solid white;
+            transform: scale(1.1);
+        }
+
+        .visualizer-container {
+            width: 100%;
+            height: 150px;
+            background: #000;
+            border-radius: 10px;
+            border: 1px solid #333;
+            position: relative;
+            overflow: hidden;
+        }
+
+        canvas {
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+
+        .chaos-btn {
+            border-color: #ff00ff;
+            color: #ff00ff;
+        }
+
+        .chaos-btn:hover {
+            background: #ff00ff;
+            color: #fff;
+            box-shadow: 0 0 15px #ff00ff;
+        }
+
+        .synth-params {
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            margin-bottom: 20px;
+            font-size: 0.8rem;
+        }
+
+        .param-group {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 5px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="machine-container">
+        <h1>Chaos Machine</h1>
+
+        <div class="controls">
+            <button id="play-btn">Play</button>
+            <div class="control-group">
+                <label>BPM</label>
+                <input type="range" id="bpm-slider" min="60" max="200" value="120">
+                <span id="bpm-value">120</span>
+            </div>
+            <button id="chaos-btn" class="chaos-btn">Chaos Randomize</button>
+        </div>
+
+        <div class="synth-params">
+            <div class="param-group">
+                <label>Synth Wave</label>
+                <select id="wave-type" style="background: #333; color: white; border: 1px solid var(--accent-color);">
+                    <option value="sine">Sine</option>
+                    <option value="square">Square</option>
+                    <option value="sawtooth">Sawtooth</option>
+                    <option value="triangle">Triangle</option>
+                </select>
+            </div>
+            <div class="param-group">
+                <label>Synth Pitch</label>
+                <input type="range" id="synth-pitch" min="100" max="1000" value="440">
+            </div>
+        </div>
+
+        <div class="grid" id="sequencer-grid">
+            <!-- Grid generated by JS -->
+        </div>
+
+        <div class="visualizer-container">
+            <canvas id="visualizer"></canvas>
+        </div>
+    </div>
+
+    <script>
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const masterGain = audioCtx.createGain();
+        const analyser = audioCtx.createAnalyser();
+        
+        masterGain.connect(analyser);
+        analyser.connect(audioCtx.destination);
+        
+        masterGain.gain.value = 0.7;
+        analyser.fftSize = 2048;
+
+        const instruments = [
+            { id: 'kick', name: 'Kick', color: 'var(--kick-color)' },
+            { id: 'snare', name: 'Snare', color: 'var(--snare-color)' },
+            { id: 'hat', name: 'Hat', color: 'var(--hat-color)' },
+            { id: 'synth', name: 'Synth', color: 'var(--synth-color)' },
+        ];
+
+        const STEPS = 8;
+        let currentStep = 0;
+        let isPlaying = false;
+        let nextNoteTime = 0;
+        let bpm = 120;
+        let timerId = null;
+
+        const gridState = {};
+        instruments.forEach(inst => {
+            gridState[inst.id] = new Array(STEPS).fill(false);
+        });
+
+        // UI Elements
+        const playBtn = document.getElementById('play-btn');
+        const bpmSlider = document.getElementById('bpm-slider');
+        const bpmValue = document.getElementById('bpm-value');
+        const chaosBtn = document.getElementById('chaos-btn');
+        const waveSelect = document.getElementById('wave-type');
+        const pitchSlider = document.getElementById('synth-pitch');
+        const gridElement = document.getElementById('sequencer-grid');
+        const canvas = document.getElementById('visualizer');
+        const canvasCtx = canvas.getContext('2d');
+
+        // Initialize Grid
+        instruments.forEach(inst => {
+            const label = document.createElement('div');
+            label.className = 'row-label';
+            label.innerText = inst.name;
+            gridElement.appendChild(label);
+
+            for (let i = 0; i < STEPS; i++) {
+                const btn = document.createElement('button');
+                btn.className = 'step';
+                btn.dataset.instrument = inst.id;
+                btn.dataset.step = i;
+                btn.onclick = () => {
+                    gridState[inst.id][i] = !gridState[inst.id][i];
+                    btn.classList.toggle('active');
+                };
+                gridElement.appendChild(btn);
+            }
+        });
+
+        // Synthesis Functions
+        function playKick() {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+            osc.frequency.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+
+            gain.gain.setValueAtTime(1, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.5);
+
+            osc.connect(gain);
+            gain.connect(masterGain);
+
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.5);
+        }
+
+        function playSnare() {
+            const noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.2, audioCtx.sampleRate);
+            const output = noiseBuffer.getChannelData(0);
+            for (let i = 0; i < noiseBuffer.length; i++) {
+                output[i] = Math.random() * 2 - 1;
+            }
+
+            const noiseSource = audioCtx.createBufferSource();
+            noiseSource.buffer = noiseBuffer;
+
+            const noiseFilter = audioCtx.createBiquadFilter();
+            noiseFilter.type = 'bandpass';
+            noiseFilter.frequency.value = 1000;
+            noiseFilter.Q.value = 1;
+
+            const noiseGain = audioCtx.createGain();
+            noiseGain.gain.setValueAtTime(0.5, audioCtx.currentTime);
+            noiseGain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.2);
+
+            noiseSource.connect(noiseFilter);
+            noiseFilter.connect(noiseGain);
+            noiseGain.connect(masterGain);
+
+            noiseSource.start();
+            noiseSource.stop(audioCtx.currentTime + 0.2);
+
+            // Add a little "snap" with a sine wave
+            const snap = audioCtx.createOscillator();
+            const snapGain = audioCtx.createGain();
+            snap.type = 'sine';
+            snap.frequency.setValueAtTime(180, audioCtx.currentTime);
+            snapGain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            snapGain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+            snap.connect(snapGain);
+            snapGain.connect(masterGain);
+            snap.start();
+            snap.stop(audioCtx.currentTime + 0.1);
+        }
+
+        function playHat() {
+            const noiseBuffer = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.1, audioCtx.sampleRate);
+            const output = noiseBuffer.getChannelData(0);
+            for (let i = 0; i < noiseBuffer.length; i++) {
+                output[i] = Math.random() * 2 - 1;
+            }
+
+            const noiseSource = audioCtx.createBufferSource();
+            noiseSource.buffer = noiseBuffer;
+
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = 'highpass';
+            filter.frequency.value = 7000;
+
+            const gain = audioCtx.createGain();
+            gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.05);
+
+            noiseSource.connect(filter);
+            filter.connect(gain);
+            gain.connect(masterGain);
+
+            noiseSource.start();
+            noiseSource.stop(audioCtx.currentTime + 0.05);
+        }
+
+        function playSynth() {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+
+            osc.type = waveSelect.value;
+            osc.frequency.setValueAtTime(parseFloat(pitchSlider.value), audioCtx.currentTime);
+
+            gain.gain.setValueAtTime(0, audioCtx.currentTime);
+            gain.gain.linearRampToValueAtTime(0.2, audioCtx.currentTime + 0.01);
+            gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.3);
+
+            osc.connect(gain);
+            gain.connect(masterGain);
+
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.3);
+        }
+
+        function triggerInstrument(id) {
+            if (id === 'kick') playKick();
+            if (id === 'snare') playSnare();
+            if (id === 'hat') playHat();
+            if (id === 'synth') playSynth();
+        }
+
+        function finalScheduler() {
+            if (!isPlaying) return;
+
+            while (nextNoteTime < audioCtx.currentTime + 0.1) {
+                const step = currentStep;
+                
+                // Visuals
+                const allSteps = document.querySelectorAll('.step');
+                allSteps.forEach(s => s.classList.remove('playing'));
+                const currentStepElements = document.querySelectorAll(`.step[data-step="${step}"]`);
+                currentStepElements.forEach(s => s.classList.add('playing'));
+
+                // Sounds
+                instruments.forEach(inst => {
+                    if (gridState[inst.id][step]) {
+                        triggerInstrument(inst.id);
+                    }
+                });
+
+                const stepDuration = (60 / bpm) / 2;
+                nextNoteTime += stepDuration;
+                currentStep = (currentStep + 1) % STEPS;
+            }
+            timerId = requestAnimationFrame(finalScheduler);
+        }
+
+        playBtn.onclick = () => {
+            if (isPlaying) {
+                isPlaying = false;
+                cancelAnimationFrame(timerId);
+                const allSteps = document.querySelectorAll('.step');
+                allSteps.forEach(s => s.classList.remove('playing'));
+                playBtn.innerText = 'Play';
+                playBtn.classList.remove('active');
+            } else {
+                if (audioCtx.state === 'suspended') {
+                    audioCtx.resume();
+                }
+                isPlaying = true;
+                currentStep = 0;
+                nextNoteTime = audioCtx.currentTime;
+                finalScheduler();
+                playBtn.innerText = 'Stop';
+                playBtn.classList.add('active');
+            }
+        };
+
+        bpmSlider.oninput = () => {
+            bpm = parseInt(bpmSlider.value);
+            bpmValue.innerText = bpm;
+        };
+
+        chaosBtn.onclick = () => {
+            instruments.forEach(inst => {
+                for (let i = 0; i < STEPS; i++) {
+                    gridState[inst.id][i] = Math.random() > 0.7;
+                    const btn = document.querySelector(`.step[data-instrument="${inst.id}"][data-step="${i}"]`);
+                    if (btn) {
+                        if (gridState[inst.id][i]) btn.classList.add('active');
+                        else btn.classList.remove('active');
+                    }
+                }
+            });
+            
+            const waves = ['sine', 'square', 'sawtooth', 'triangle'];
+            waveSelect.value = waves[Math.floor(Math.random() * waves.length)];
+            pitchSlider.value = Math.floor(Math.random() * 900) + 100;
+        };
+
+        function draw() {
+            requestAnimationFrame(draw);
+
+            const bufferLength = analyser.frequencyBinCount;
+            const dataArray = new Uint8Array(bufferLength);
+            analyser.getByteTimeDomainData(dataArray);
+
+            canvas.width = canvas.clientWidth;
+            canvas.height = canvas.clientHeight;
+
+            canvasCtx.fillStyle = 'rgb(0, 0, 0)';
+            canvasCtx.fillRect(0, 0, canvas.width, canvas.height);
+
+            canvasCtx.lineWidth = 3;
+            canvasCtx.strokeStyle = '#00ffcc';
+            canvasCtx.beginPath();
+
+            const sliceWidth = canvas.width * 1.0 / bufferLength;
+            let x = 0;
+
+            for (let i = 0; i < bufferLength; i++) {
+                const v = dataArray[i] / 128.0;
+                const y = v * canvas.height / 2;
+
+                if (i === 0) {
+                    canvasCtx.moveTo(x, y);
+                } else {
+                    canvasCtx.lineTo(x, y);
+                }
+
+                x += sliceWidth;
+            }
+
+            canvasCtx.lineTo(canvas.width, canvas.height / 2);
+            canvasCtx.stroke();
+        }
+
+        draw();
+    </script>
+</body>
+</html>

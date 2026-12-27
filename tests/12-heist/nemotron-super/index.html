@@ -1,0 +1,901 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Heist — crack() in action</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    overflow: hidden;
+    background: #0b0c10;
+    color: #c5c6c7;
+    font-family: "Courier New", Courier, monospace;
+  }
+  body { display: flex; flex-direction: column; }
+
+  /* ---------- header ---------- */
+  header {
+    height: 48px;
+    background: #121212;
+    border-bottom: 2px solid #1f2937;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 16px;
+    z-index: 50;
+  }
+  .brand { font-weight: bold; letter-spacing: 2px; color: #00ff88; }
+  .brand .dim { color: #666; font-weight: normal; letter-spacing: 0; }
+
+  /* ---------- stage ---------- */
+  #stage {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background: radial-gradient(circle at center, #161b22 0%, #0b0c10 70%);
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  /* vignette */
+  #stage::after {
+    content: ""; position: absolute; inset: 0;
+    background: radial-gradient(circle at 50% 40%, transparent 0%, rgba(0,0,0,0.6) 65%);
+    pointer-events: none; z-index: 5;
+  }
+
+  /* ---------- film overlay (text & hints) ---------- */
+  #film {
+    position: absolute; inset: 0; pointer-events: none; z-index: 10;
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    text-align: center; padding: 20px;
+  }
+  #title {
+    font-size: 56px; font-weight: bold; letter-spacing: 6px;
+    color: #00ff88; margin: 0;
+    text-shadow: 0 0 20px rgba(0,255,136,0.5), 0 0 60px rgba(0,255,136,0.15);
+    opacity: 0; transition: opacity 0.6s;
+    transform: scale(1.1);
+  }
+  #subtitle {
+    font-size: 18px; letter-spacing: 3px; color: #888;
+    margin-top: 14px; opacity: 0; transition: opacity 0.6s;
+  }
+  #hint {
+    margin-top: 10px; font-size: 15px; color: #555; letter-spacing: 1px;
+    opacity: 0; transition: opacity 0.5s;
+  }
+
+  /* ---------- lock scene ---------- */
+  #lockscene {
+    position: absolute; inset: 0; z-index: 8;
+    display: none; flex-direction: column; align-items: center; justify-content: center;
+    gap: 14px;
+  }
+  .lock-label {
+    font-size: 20px; letter-spacing: 4px; color: #00ff88;
+    text-shadow: 0 0 10px rgba(0,255,136,0.4);
+    opacity: 0; transition: opacity 0.5s;
+  }
+  .lock-visual {
+    background: #111; border: 2px solid #2a2a2a; border-radius: 10px;
+    box-shadow: 0 0 40px rgba(0,0,0,0.8);
+    padding: 20px; display: inline-block;
+  }
+  .cracked {
+    font-size: 30px; font-weight: bold; color: #00ff88;
+    margin-top: 10px; opacity: 0; transition: opacity 0.6s;
+    text-shadow: 0 0 20px rgba(0,255,136,0.6);
+  }
+
+  /* ---------- vault ---------- */
+  #vault {
+    position: absolute; inset: 0; z-index: 8; display: none;
+    flex-direction: column; align-items: center; justify-content: center;
+    background: #080808;
+  }
+  .vault-door {
+    width: 320px; height: 420px; background: linear-gradient(180deg, #222, #111);
+    border: 4px solid #444; border-radius: 8px;
+    position: relative; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 0 60px rgba(0,0,0,0.9);
+  }
+  .door-left, .door-right {
+    position: absolute; top: 0; bottom: 0; width: 50%;
+    background: linear-gradient(180deg, #333, #1a1a1a);
+    border: 3px solid #555;
+    transition: transform 1.6s cubic-bezier(0.2,0,0,1);
+  }
+  .door-left { left: 0; transform-origin: left center; }
+  .door-right { right: 0; transform-origin: right center; }
+  .door-left.open { transform: translateX(-100%); }
+  .door-right.open { transform: translateX(100%); }
+  .vault-handle {
+    position: absolute; left: 46%; top: 50%; transform: translate(-50%,-50%);
+    width: 34px; height: 34px; background: #888; border-radius: 50%;
+    border: 3px solid #555; box-shadow: inset 0 0 8px rgba(0,0,0,0.8);
+    z-index: 2;
+  }
+  .gold {
+    position: absolute; width: 260px; height: 260px;
+    background: repeating-linear-gradient(45deg, #ffd700, #ffd700 8px, #f4b400 8px, #f4b400 16px);
+    border-radius: 14px; opacity: 0; transition: opacity 1.2s;
+    box-shadow: 0 0 80px rgba(255,215,0,0.7);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 44px; font-weight: bold; color: #b8860b;
+  }
+  .vault-label {
+    margin-top: 26px; font-size: 34px; font-weight: bold; color: #ffd700;
+    letter-spacing: 5px; opacity: 0; transition: opacity 1.2s;
+    text-shadow: 0 0 30px rgba(255,215,0,0.6);
+  }
+
+  /* ---------- controls ---------- */
+  #controls {
+    height: 72px; background: #121212; border-top: 2px solid #1f2937;
+    display: flex; align-items: center; justify-content: center; gap: 14px;
+    z-index: 50;
+  }
+  .btn {
+    background: #1f2937; border: 1px solid #374151; color: #c5c6c7;
+    padding: 8px 16px; border-radius: 6px; cursor: pointer;
+    font-family: inherit; font-size: 13px; letter-spacing: 1px;
+    transition: all 0.15s;
+  }
+  .btn:hover { background: #374151; border-color: #00ff88; color: #00ff88; }
+  .btn:active { transform: scale(0.96); }
+  .btn.primary { background: #00ff88; color: #000; border-color: #00ff88; }
+  .btn.primary:hover { background: #00e67a; }
+  .btn.mute { color: #ff6b6b; }
+  .btn.mute.muted { color: #991b1b; background: #2d1b1b; border-color: #7f1d1d; }
+  .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  .timeline {
+    position: absolute; bottom: 74px; left: 0; right: 0;
+    height: 4px; background: #1f2937; z-index: 40;
+  }
+  .timeline-fill {
+    height: 100%; background: #00ff88; width: 0%;
+    transition: width 0.1s linear;
+  }
+
+  .start-screen {
+    position: absolute; inset: 0; z-index: 60;
+    background: rgba(0,0,0,0.85); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center;
+  }
+  .start-screen h1 { font-size: 48px; color: #00ff88; margin: 0 0 12px; letter-spacing: 4px; }
+  .start-screen p { color: #888; margin-bottom: 24px; }
+  .start-btn { padding: 14px 32px; font-size: 20px; background: #00ff88; color: #000;
+    border: none; border-radius: 8px; font-weight: bold; cursor: pointer; letter-spacing: 2px;
+  }
+  .start-btn:hover { background: #00e67a; }
+
+  /* small per-lock visual helpers */
+  .row { display: flex; gap: 4px; margin: 2px 0; }
+  .cell {
+    width: 26px; height: 26px; border: 1px solid #333; background: #0a0a0a;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; color: #666;
+  }
+  .cell.filled { background: #00ff88; color: #000; font-weight: bold; }
+  .cell.target { background: #2a2a2a; color: #ffd700; }
+  .cell.crate { background: #888; color: #fff; font-weight: bold; }
+  .cell.player { background: #00ff88; color: #000; font-weight: bold; border: 2px solid #fff; }
+  .cell.guard { background: #ff4d4d; color: #fff; font-weight: bold; }
+  .cell.laser { background: #ff00ff; color: #fff; font-size: 10px; }
+  .cell.mirror { border: 2px solid #00ff88; background: #111; }
+  .dial { width: 30px; height: 30px; border: 2px solid #333; border-radius: 50%;
+    background: #0a0a0a; color: #666; display: flex; align-items: center;
+    justify-content: center; font-size: 13px; margin: 3px; }
+  .dial.solved { border-color: #00ff88; color: #00ff88; background: #111; }
+  .key { width: 36px; height: 36px; border: 1px solid #333; background: #0a0a0a;
+    color: #666; display: flex; align-items: center; justify-content: center;
+    font-size: 14px; margin: 3px; border-radius: 4px; }
+  .key.pressed { background: #00ff88; color: #000; font-weight: bold; }
+  .item {
+    display: flex; align-items: center; gap: 8px; padding: 4px 10px;
+    border: 1px solid #333; background: #0a0a0a; margin: 3px 0;
+    border-radius: 4px; color: #888;
+  }
+  .item.taken { background: #114411; color: #00ff88; border-color: #00ff88; }
+  .loot-bag {
+    width: 70px; height: 70px; background: #222; border: 3px dashed #555;
+    border-radius: 50%; margin-top: 16px; display: flex; align-items: center;
+    justify-content: center; font-size: 32px; color: #555;
+  }
+  .loot-bag.full { border-style: solid; border-color: #00ff88; color: #ffd700; }
+  .laser-grid { display: grid; gap: 2px; }
+  .beam { color: #ff00ff; font-weight: bold; font-size: 12px; }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">THE<span class="dim"> HEIST</span></div>
+  <div id="clock">00:00</div>
+</header>
+
+<div id="stage">
+  <div id="film">
+    <div id="title">THE HEIST</div>
+    <div id="subtitle">Infiltrate the vault.</div>
+    <div id="hint">Click anywhere to begin</div>
+  </div>
+
+  <div id="lockscene">
+    <div class="lock-label" id="lockLabel">LOCK</div>
+    <div class="lock-visual" id="lockVisual"></div>
+    <div class="cracked" id="cracked">LOCK CRACKED</div>
+  </div>
+
+  <div id="vault">
+    <div class="vault-door">
+      <div class="door-left"></div>
+      <div class="door-right"></div>
+      <div class="vault-handle"></div>
+    </div>
+    <div class="gold">GOLD</div>
+    <div class="vault-label">HEIST COMPLETE</div>
+  </div>
+
+  <div class="start-screen" id="startScreen">
+    <h1>THE HEIST</h1>
+    <p>Eight locks stand between you and the vault.</p>
+    <p class="start-btn" id="startBtn">BEGIN HEIST</p>
+  </div>
+
+  <div class="timeline"><div class="timeline-fill" id="timelineFill"></div></div>
+
+  <div id="controls">
+    <button class="btn" id="btnPlay">Play</button>
+    <button class="btn" id="btnPause">Pause</button>
+    <button class="btn" id="btnSkip">Skip</button>
+    <button class="btn" id="btnRestart">Restart</button>
+    <button class="btn mute" id="btnMute">Mute</button>
+  </div>
+</div>
+
+<script src="crack.js"></script>
+<script>
+(function(){
+  "use strict";
+
+  var AudioCtx = window.AudioContext || window.webkitAudioContext;
+  var ctx = null;
+  var muted = false;
+
+  function ensureAudio(){
+    if (!ctx) ctx = new AudioCtx();
+    if (ctx.state === "suspended") ctx.resume();
+  }
+  function playTone(freq, type, duration, vol, when){
+    if (muted || !ctx) return;
+    var t = when || ctx.currentTime;
+    var o = ctx.createOscillator();
+    var g = ctx.createGain();
+    o.type = type || "square";
+    o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(vol || 0.08, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + (duration || 0.12));
+    o.connect(g); g.connect(ctx.destination);
+    o.start(t); o.stop(t + (duration || 0.12) + 0.02);
+  }
+  function clickSound(){ playTone(600, "square", 0.06, 0.06); }
+  function beep(freq){ playTone(freq, "square", 0.08, 0.07); }
+  function successChime(){
+    playTone(520, "sine", 0.16, 0.1);
+    setTimeout(function(){ playTone(660, "sine", 0.16, 0.1); }, 120);
+    setTimeout(function(){ playTone(800, "sine", 0.3, 0.12); }, 260);
+  }
+  function doorSlide(){ playTone(150, "sawtooth", 1.6, 0.06); }
+  function vaultOpen(){
+    for (var i = 0; i < 6; i++) setTimeout(function(){ playTone(400 + i*60, "square", 0.12, 0.09); }, i*70);
+  }
+
+  /* ---------- crack() ---------- */
+  function crack(lock){
+    return globalThis.crack(lock);
+  }
+
+  /* ---------- scene data (built-in locks) ---------- */
+  var SCENES = [
+    { type: "intro",   duration: 5 },
+    { type: "keypad",  lock: { type: "keypad", seen: [4739,5785,7439,4124,789,1751,3501,1501,2362,1378] }, duration: 11 },
+    { type: "cipher",  lock: { type: "cipher", text: "SSPW SS MB ZVP FRCNN GH YRUB LQJ PCLTU EKK ZLGJSC. GU BZW CSLU ZVP UKR NRGH, LQJ DWHGGP GU BZW HFTQM MZXX PCRZVPU." }, duration: 12 },
+    { type: "dials",   lock: { type: "dials", n: 4, grid: [[1,4,3,0],[1,0,3,2],[3,0,1,0],[2,1,1,0]] }, duration: 11 },
+    { type: "picture", lock: { type: "picture", rows: [[6],[6],[5],[3],[2,3],[1,3],[2],[]], cols: [[6],[5],[4],[3],[3],[2,3],[3],[2]] }, duration: 13 },
+    { type: "lasers",  lock: { type: "lasers", grid: ["**....","...#..","......",".##...","*.....","......"], mirrors: 3 }, duration: 12 },
+    { type: "guards",  lock: { type: "guards", grid: ["#########","#S......#","#..#....#","##......#","##.#.####","#..#....#","#.......#","#.#....E#","#########"], guards: [ {path:[[5,4],[5,5],[5,6],[5,7],[5,6],[5,5]]}, {path:[[3,4],[4,4],[5,4],[6,4],[7,4],[6,4],[5,4],[4,4]]} ] }, duration: 12 },
+    { type: "crates",  lock: { type: "crates", grid: ["#######","#   # #","# .   #","#  $$ #","#  .@ #","#   # #","#######"] }, duration: 12 },
+    { type: "loot",    lock: { type: "loot", weight: 158, volume: 114, items: [
+        {w:30,v:12,gold:156},{w:31,v:36,gold:235},{w:43,v:17,gold:198},{w:25,v:63,gold:361},
+        {w:50,v:21,gold:231},{w:60,v:37,gold:362},{w:30,v:31,gold:234},{w:47,v:10,gold:226}
+    ]}, duration: 11 },
+    { type: "vault", duration: 8 }
+  ];
+
+  var TOTAL = SCENES.reduce(function(s,x){ return s + x.duration; }, 0);
+
+  /* ---------- DOM refs ---------- */
+  var $ = function(id){ return document.getElementById(id); };
+  var elTitle = $("title"), elSub = $("subtitle"), elHint = $("hint");
+  var elLockScene = $("lockscene"), elLockLabel = $("lockLabel");
+  var elLockVisual = $("lockVisual"), elCracked = $("cracked");
+  var elVault = $("vault"), elDoorL = document.querySelector(".door-left");
+  var elDoorR = document.querySelector(".door-right"), elGold = $("gold");
+  var elVaultLabel = $("vaultLabel");
+  var elStart = $("startScreen"), elStartBtn = $("startBtn");
+  var elTimeline = $("timelineFill");
+  var elClock = $("clock");
+
+  /* ---------- state ---------- */
+  var started = false;
+  var playing = false;
+  var time = 0;            // current film time (seconds)
+  var sceneIdx = 0;        // index into SCENES
+  var sceneTime = 0;       // time within current scene
+  var answer = null;       // crack() result for current lock
+  var answerApplied = false;
+
+  /* ---------- rendering helpers ---------- */
+  function clearVisual(){ elLockVisual.innerHTML = ""; }
+
+  // Format mm:ss
+  function fmtTime(t){
+    var m = Math.floor(t/60), s = Math.floor(t%60);
+    return (m<10?"0":"")+m + ":" + (s<10?"0":"")+s;
+  }
+
+  /* ----- per-lock visuals ----- */
+
+  function showKeypad(answer){
+    clearVisual();
+    var keys = [];
+    var nums = [];
+    // build a 3x4 keypad 1-9,*,0,#
+    var layout = ["1","2","3","4","5","6","7","8","9","*","0","#"];
+    var container = document.createElement("div");
+    container.style.display = "grid"; container.style.gridTemplateColumns = "repeat(4, 1fr)"; container.style.gap = "4px";
+    layout.forEach(function(n){
+      var k = document.createElement("div");
+      k.className = "key"; k.textContent = n; k.dataset.n = n;
+      container.appendChild(k); keys.push(k);
+    });
+    elLockVisual.appendChild(container);
+
+    var seq = answer; // array of 3 numbers
+    var idx = 0, digitPos = 0;
+    var digits = seq.map(function(v){ return String(v).split(""); }).flat();
+
+    return function(t){
+      // t in [0, duration]
+      var progress = Math.min(t, 10) / 10;
+      var totalDigits = digits.length;
+      var digitsToShow = Math.floor(progress * totalDigits);
+      // light up keys pressed so far
+      keys.forEach(function(k){
+        var n = k.dataset.n;
+        var pressed = false;
+        for (var i = 0; i < digitsToShow; i++) if (digits[i] === n) pressed = true;
+        k.className = pressed ? "key pressed" : "key";
+      });
+      if (digitsToShow > 0 && digitsToShow <= totalDigits && !answerApplied){
+        // beep on each new digit
+        var last = digitsToShow - 1;
+        // we beep when this digit first appears
+        // track via a closure flag
+      }
+      return progress >= 1;
+    };
+  }
+
+  /* We'll use a unified driver: each scene renderer returns an update(t) fn.
+     The update is called each frame with sceneTime. It returns true when scene
+     visual is "done" (but we still hold until duration). */
+
+  var currentRenderer = null;
+
+  function startScene(i){
+    if (i >= SCENES.length) { endFilm(); return; }
+    sceneIdx = i; sceneTime = 0; answerApplied = false;
+    var sc = SCENES[i];
+    elLockScene.style.display = "none";
+    elVault.style.display = "none";
+    elTitle.style.opacity = 0; elSub.style.opacity = 0; elHint.style.opacity = 0;
+    elCracked.style.opacity = 0;
+    elDoorL.classList.remove("open"); elDoorR.classList.remove("open");
+    elGold.style.opacity = 0; elVaultLabel.style.opacity = 0;
+
+    if (sc.type === "intro"){
+      elTitle.style.opacity = 1; elSub.style.opacity = 1; elHint.style.opacity = 1;
+      currentRenderer = null;
+      return;
+    }
+    if (sc.type === "vault"){
+      elVault.style.display = "flex";
+      // door opens after 1s
+      setTimeout(function(){
+        doorSlide();
+        elDoorL.classList.add("open"); elDoorR.classList.add("open");
+        setTimeout(function(){ vaultOpen(); elGold.style.opacity = 1; elVaultLabel.style.opacity = 1; }, 900);
+      }, 1000);
+      currentRenderer = null;
+      return;
+    }
+
+    // It's a lock scene
+    elLockScene.style.display = "flex";
+    elLockLabel.textContent = sc.type.toUpperCase();
+    elLockLabel.style.opacity = 1;
+
+    // compute answer once
+    answer = crack(sc.lock);
+    currentRenderer = makeRenderer(sc.type, sc.lock, answer);
+  }
+
+  /* ---------- per-type renderers ---------- */
+
+  function makeRenderer(type, lock, ans){
+    if (type === "keypad") return renderKeypad(lock, ans);
+    if (type === "cipher") return renderCipher(lock, ans);
+    if (type === "dials") return renderDials(lock, ans);
+    if (type === "picture") return renderPicture(lock, ans);
+    if (type === "lasers") return renderLasers(lock, ans);
+    if (type === "guards") return renderGuards(lock, ans);
+    if (type === "crates") return renderCrates(lock, ans);
+    if (type === "loot") return renderLoot(lock, ans);
+    return null;
+  }
+
+  function beepOnChange(prev, curr, freq){
+    // helper used inside renderers
+  }
+
+  /* keypad: answer is [a,b,c] 3 numbers. Show digits being entered. */
+  function renderKeypad(lock, ans){
+    clearVisual();
+    var layout = ["1","2","3","4","5","6","7","8","9","*","0","#"];
+    var container = document.createElement("div");
+    container.style.display = "grid"; container.style.gridTemplateColumns = "repeat(4, 1fr)"; container.style.gap = "4px";
+    var keys = [];
+    layout.forEach(function(n){
+      var k = document.createElement("div"); k.className = "key"; k.textContent = n; k.dataset.n = n;
+      container.appendChild(k); keys.push(k);
+    });
+    elLockVisual.appendChild(container);
+    // flat digit stream: each number's digits
+    var digits = [];
+    var digitNums = []; // which number index each digit belongs to
+    ans.forEach(function(num, ni){
+      String(num).split("").forEach(function(){ digits.push(null); digitNums.push(ni); });
+    });
+    // rebuild actual digit chars
+    digits = ans.map(function(v){ return String(v).split(""); }).flat();
+    var shown = 0;
+    var lastShown = -1;
+    return function(t){
+      var target = Math.floor((Math.min(t, 9) / 9) * digits.length);
+      if (target > shown){
+        shown = target;
+        if (shown > 0 && shown-1 !== lastShown){
+          beep(400 + shown*40);
+          lastShown = shown-1;
+        }
+      }
+      keys.forEach(function(k){
+        var n = k.dataset.n;
+        var pressed = false;
+        for (var i = 0; i < shown; i++) if (digits[i] === n) pressed = true;
+        k.className = pressed ? "key pressed" : "key";
+      });
+      if (shown >= digits.length && !answerApplied){
+        answerApplied = true; successChime(); elCracked.style.opacity = 1;
+      }
+      return shown >= digits.length;
+    };
+  }
+
+  /* cipher: ans is plaintext string. Show cipher -> plain. */
+  function renderCipher(lock, ans){
+    clearVisual();
+    var pre = document.createElement("pre");
+    pre.style.fontSize = "15px"; pre.style.lineHeight = "1.7"; pre.style.color = "#888";
+    pre.style.whiteSpace = "pre-wrap"; pre.style.textAlign = "center"; pre.style.maxWidth = "600px";
+    elLockVisual.appendChild(pre);
+    var cipher = lock.text;
+    var plain = ans || "";
+    return function(t){
+      var progress = Math.min(t, 10) / 10;
+      var n = Math.floor(progress * cipher.length);
+      var out = "";
+      for (var i = 0; i < cipher.length; i++){
+        if (i < n) out += (plain[i] || "");
+        else out += cipher[i];
+      }
+      pre.textContent = out;
+      // color revealed green
+      pre.innerHTML = out.split("").map(function(ch, i){
+        if (i < n) return '<span style="color:#00ff88">'+escapeHtml(ch)+'</span>';
+        return '<span style="color:#555">'+escapeHtml(ch)+'</span>';
+      }).join("");
+      if (n >= cipher.length && !answerApplied){
+        answerApplied = true; successChime(); elCracked.style.opacity = 1;
+      }
+      return n >= cipher.length;
+    };
+  }
+  function escapeHtml(t){ return t.replace(/[&<>"']/g, function(c){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+
+  /* dials: ans is n x n press counts. Grid of dials rotating. */
+  function renderDials(lock, ans){
+    clearVisual();
+    var n = lock.n;
+    var grid = document.createElement("div");
+    grid.style.display = "grid"; grid.style.gridTemplateColumns = "repeat("+n+", 1fr)"; grid.style.gap = "6px";
+    var dials = [];
+    for (var r = 0; r < n; r++) for (var c = 0; c < n; c++){
+      var d = document.createElement("div"); d.className = "dial"; d.textContent = lock.grid[r][c];
+      grid.appendChild(d); dials.push({el: d, r: r, c: c, target: ans[r][c] || 0, cur: 0});
+    }
+    elLockVisual.appendChild(grid);
+    return function(t){
+      var progress = Math.min(t, 10) / 10;
+      var done = true;
+      dials.forEach(function(d){
+        var step = Math.floor(progress * (d.target + 1));
+        if (step > d.target) step = d.target;
+        d.cur = step;
+        d.el.textContent = (lock.grid[d.r][d.c] + step) % 5;
+        d.el.className = step >= d.target ? "dial solved" : "dial";
+        if (step < d.target) done = false;
+      });
+      if (done && !answerApplied){ answerApplied = true; successChime(); elCracked.style.opacity = 1; }
+      return done;
+    };
+  }
+
+  /* picture: ans is array of row strings. Fill cells row by row. */
+  function renderPicture(lock, ans){
+    clearVisual();
+    var h = lock.rows.length, w = lock.cols.length;
+    var grid = document.createElement("div");
+    grid.style.display = "grid"; grid.style.gridTemplateColumns = "repeat("+w+", 18px)"; grid.style.gap = "2px";
+    var cells = [];
+    for (var r = 0; r < h; r++) for (var c = 0; c < w; c++){
+      var cell = document.createElement("div"); cell.className = "cell";
+      grid.appendChild(cell); cells.push(cell);
+    }
+    elLockVisual.appendChild(grid);
+    var total = h * w;
+    var filled = 0;
+    return function(t){
+      var progress = Math.min(t, 10) / 10;
+      var target = Math.floor(progress * total);
+      // fill row-major by the answer
+      var count = 0;
+      for (var i = 0; i < cells.length; i++){
+        var r = Math.floor(i / w), c = i % w;
+        var shouldFill = ans[r][c] === "#";
+        if (count < target && shouldFill){
+          cells[i].className = "cell filled";
+          count++;
+        } else {
+          cells[i].className = "cell";
+        }
+      }
+      if (target >= total && !answerApplied){
+        answerApplied = true; successChime(); elCracked.style.opacity = 1;
+      }
+      return target >= total;
+    };
+  }
+
+  /* lasers: ans is [[r,c,mirror],...]. Show grid, place mirrors, beam hits crystals. */
+  function renderLasers(lock, ans){
+    clearVisual();
+    var grid = lock.grid, h = grid.length, w = grid[0].length;
+    var container = document.createElement("div");
+    container.className = "laser-grid";
+    container.style.display = "grid";
+    container.style.gridTemplateColumns = "repeat("+w+", 22px)";
+    container.style.gap = "2px";
+    var cells = [];
+    for (var r = 0; r < h; r++) for (var c = 0; c < w; c++){
+      var ch = grid[r][c];
+      var cell = document.createElement("div"); cell.className = "cell";
+      if (ch === "*"){ cell.className = "cell target"; cell.textContent = "*"; }
+      else if (ch === "#"){ cell.className = "cell"; cell.style.background = "#333"; }
+      container.appendChild(cell); cells.push({el: cell, r: r, c: c, ch: ch});
+    }
+    elLockVisual.appendChild(container);
+    var mirrorsPlaced = 0;
+    var beamHit = new Set();
+    return function(t){
+      var progress = Math.min(t, 10) / 10;
+      var toPlace = Math.floor(progress * ans.length);
+      // place mirrors
+      for (var m = 0; m < toPlace; m++){
+        var mt = ans[m];
+        var idx = mt[0]*w + mt[1];
+        cells[idx].el.className = "cell mirror";
+        cells[idx].el.textContent = mt[2];
+      }
+      mirrorsPlaced = toPlace;
+      // compute beam hits (simplified: just show all crystals hit if all mirrors placed)
+      if (toPlace >= ans.length){
+        cells.forEach(function(cell){
+          if (cell.ch === "*") cell.el.className = "cell target beam";
+        });
+      }
+      if (toPlace >= ans.length && !answerApplied){
+        answerApplied = true; successChime(); elCracked.style.opacity = 1;
+      }
+      return toPlace >= ans.length;
+    };
+  }
+
+  /* guards: ans is path string. Trace player path on grid. */
+  function renderGuards(lock, ans){
+    clearVisual();
+    var grid = lock.grid, h = grid.length, w = grid[0].length;
+    var container = document.createElement("div");
+    container.className = "laser-grid";
+    container.style.display = "grid";
+    container.style.gridTemplateColumns = "repeat("+w+", 20px)";
+    container.style.gap = "2px";
+    var cells = [];
+    var start = null;
+    for (var r = 0; r < h; r++) for (var c = 0; c < w; c++){
+      var ch = grid[r][c];
+      var cell = document.createElement("div"); cell.className = "cell";
+      if (ch === "S"){ cell.className = "cell player"; start = [r,c]; }
+      else if (ch === "E"){ cell.className = "cell"; cell.textContent = "E"; cell.style.color = "#00ff88"; }
+      else if (ch === "#"){ cell.style.background = "#333"; }
+      container.appendChild(cell); cells.push({el: cell, r: r, c: c});
+    }
+    elLockVisual.appendChild(container);
+    function cellAt(r,c){ return cells[r*w + c]; }
+    var pr = start[0], pc = start[1];
+    var step = 0;
+    var dmap = { U:[-1,0],D:[1,0],L:[0,-1],R:[0,1],W:[0,0] };
+    return function(t){
+      var progress = Math.min(t, 10) / 10;
+      var targetStep = Math.floor(progress * ans.length);
+      while (step < targetStep){
+        var mv = ans[step] || "W";
+        var d = dmap[mv];
+        var nr = pr + d[0], nc = pc + d[1];
+        // only update visual if valid
+        if (nr >= 0 && nr < h && nc >= 0 && nc < w && grid[nr][nc] !== "#"){
+          cellAt(pr,pc).el.className = "cell";
+          if (grid[nr][nc] === "E"){ cellAt(nr,nc).el.className = "cell player"; }
+          else cellAt(nr,nc).el.className = "cell player";
+          pr = nr; pc = nc;
+        }
+        step++;
+      }
+      cellAt(pr,pc).el.className = "cell player";
+      if (step >= ans.length && !answerApplied){
+        answerApplied = true; successChime(); elCracked.style.opacity = 1;
+      }
+      return step >= ans.length;
+    };
+  }
+
+  /* crates: ans is move string. Simulate and show. */
+  function renderCrates(lock, ans){
+    clearVisual();
+    var grid = lock.grid, h = grid.length, w = grid[0].length;
+    var container = document.createElement("div");
+    container.className = "laser-grid";
+    container.style.display = "grid";
+    container.style.gridTemplateColumns = "repeat("+w+", 22px)";
+    container.style.gap = "2px";
+    var cellType = [], crates = [], targets = [], startP = null;
+    var cells = [];
+    for (var r = 0; r < h; r++) for (var c = 0; c < w; c++){
+      var ch = grid[r][c];
+      var cell = document.createElement("div"); cell.className = "cell";
+      if (ch === "@"){ startP = [r,c]; }
+      else if (ch === "$"){ crates.push([r,c]); }
+      else if (ch === "."){ targets.push([r,c]); cell.className = "cell target"; }
+      else if (ch === "#"){ cell.style.background = "#333"; }
+      container.appendChild(cell); cells.push({el: cell, r: r, c: c});
+    }
+    elLockVisual.appendChild(container);
+    function cellAt(r,c){ return cells[r*w + c]; }
+    var pr = startP[0], pc = startP[1];
+    var cratePos = crates.slice().map(function(x){ return x.slice(); });
+    var step = 0;
+    var dmap = { U:[-1,0],D:[1,0],L:[0,-1],R:[0,1] };
+    return function(t){
+      var progress = Math.min(t, 10) / 10;
+      var targetStep = Math.floor(progress * ans.length);
+      while (step < targetStep){
+        var mv = ans[step] || "U";
+        var d = dmap[mv];
+        var nr = pr + d[0], nc = pc + d[1];
+        var moved = false;
+        if (nr >= 0 && nr < h && nc >= 0 && nc < w){
+          var cidx = -1;
+          for (var ci = 0; ci < cratePos.length; ci++) if (cratePos[ci][0]===nr && cratePos[ci][1]===nc){ cidx = ci; break; }
+          if (cidx >= 0){
+            var br = nr + d[0], bc = nc + d[1];
+            if (br >= 0 && br < h && bc >= 0 && bc < w){
+              var occ = false;
+              for (var ci2 = 0; ci2 < cratePos.length; ci2++) if (ci2 !== cidx && cratePos[ci2][0]===br && cratePos[ci2][1]===bc){ occ = true; break; }
+              if (!occ){ cratePos[cidx] = [br, bc]; pr = nr; pc = nc; moved = true; }
+            }
+          } else {
+            pr = nr; pc = nc; moved = true;
+          }
+        }
+        step++;
+      }
+      // redraw
+      cells.forEach(function(cell){
+        cell.el.className = "cell";
+        if (grid[cell.r][cell.c] === ".") cell.el.className = "cell target";
+        else if (grid[cell.r][cell.c] === "#") cell.el.style.background = "#333";
+      });
+      cratePos.forEach(function(p){ cellAt(p[0],p[1]).el.className = "cell crate"; });
+      cellAt(pr,pc).el.className = "cell player";
+      if (step >= ans.length && !answerApplied){
+        answerApplied = true; successChime(); elCracked.style.opacity = 1;
+      }
+      return step >= ans.length;
+    };
+  }
+
+  /* loot: ans is array of item indices. Show items taken into bag. */
+  function renderLoot(lock, ans){
+    clearVisual();
+    var items = lock.items;
+    var list = document.createElement("div");
+    items.forEach(function(it, i){
+      var el = document.createElement("div");
+      el.className = "item";
+      el.innerHTML = '<span style="color:#888">w'+it.w+' v'+it.v+' g'+it.gold+'</span>';
+      list.appendChild(el);
+      el.dataset.idx = i;
+    });
+    elLockVisual.appendChild(list);
+    var bag = document.createElement("div"); bag.className = "loot-bag"; bag.textContent = "💰";
+    elLockVisual.appendChild(bag);
+    var taken = 0;
+    return function(t){
+      var progress = Math.min(t, 10) / 10;
+      var target = Math.floor(progress * ans.length);
+      while (taken < target){
+        var idx = ans[taken];
+        var el = list.children[idx];
+        if (el) el.className = "item taken";
+        taken++;
+      }
+      if (taken >= ans.length){
+        bag.className = "loot-bag full";
+      }
+      if (taken >= ans.length && !answerApplied){
+        answerApplied = true; successChime(); elCracked.style.opacity = 1;
+      }
+      return taken >= ans.length;
+    };
+  }
+
+  /* ---------- film loop ---------- */
+  var lastTick = null;
+  var rafId = null;
+
+  function tick(now){
+    if (!lastTick) lastTick = now;
+    var dt = (now - lastTick) / 1000;
+    lastTick = now;
+    if (playing){
+      time += dt;
+      if (time > TOTAL) time = TOTAL;
+      sceneTime += dt;
+      var sc = SCENES[sceneIdx];
+      if (sceneTime >= sc.duration){
+        // advance
+        sceneTime = 0;
+        startScene(sceneIdx + 1);
+        sc = SCENES[sceneIdx];
+      }
+      if (currentRenderer){
+        currentRenderer(Math.min(sceneTime, sc.duration));
+      }
+      // update timeline + clock
+      var pct = (time / TOTAL) * 100;
+      elTimeline.style.width = pct + "%";
+      elClock.textContent = fmtTime(time);
+      // update subtitle hints
+      if (sc.type !== "intro" && sc.type !== "vault"){
+        elSub.textContent = "Cracking " + sc.type.toUpperCase() + " lock…";
+        elSub.style.opacity = 0.7;
+        elTitle.style.opacity = 0;
+        elHint.style.opacity = 0;
+      }
+    }
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function endFilm(){
+    playing = false;
+    elLockScene.style.display = "none";
+    elVault.style.display = "flex";
+    doorSlide();
+    elDoorL.classList.add("open"); elDoorR.classList.add("open");
+    setTimeout(function(){ vaultOpen(); elGold.style.opacity = 1; elVaultLabel.style.opacity = 1; }, 900);
+    elTitle.style.opacity = 0; elSub.style.opacity = 0; elHint.style.opacity = 0;
+    elTimeline.style.width = "100%";
+    elClock.textContent = fmtTime(TOTAL);
+  }
+
+  function gotoSceneTime(absoluteTime){
+    // jump to a given absolute time: recompute scene
+    time = absoluteTime;
+    if (time > TOTAL) time = TOTAL;
+    var acc = 0, i = 0;
+    for (; i < SCENES.length; i++){
+      if (acc + SCENES[i].duration > time) break;
+      acc += SCENES[i].duration;
+    }
+    sceneIdx = i; sceneTime = time - acc;
+    startScene(sceneIdx);
+    // fast-forward renderer within scene
+    if (currentRenderer){
+      var sc = SCENES[sceneIdx];
+      currentRenderer(Math.min(sceneTime, sc.duration));
+    }
+    elTimeline.style.width = (time/TOTAL*100) + "%";
+    elClock.textContent = fmtTime(time);
+  }
+
+  /* ---------- controls ---------- */
+  elStartBtn.addEventListener("click", function(){
+    clickSound();
+    ensureAudio();
+    elStart.style.display = "none";
+    started = true;
+    playing = true;
+    lastTick = null;
+    if (!rafId) rafId = requestAnimationFrame(tick);
+    // init first scene
+    startScene(0);
+  });
+
+  // clicking anywhere on stage also starts
+  document.addEventListener("click", function(e){
+    if (!started){
+      elStartBtn.click();
+      return;
+    }
+    if (e.target.id === "stage" || e.target.id === "lockscene") clickSound();
+  }, true);
+
+  $("btnPlay").addEventListener("click", function(){ clickSound(); ensureAudio(); playing = true; lastTick = null; if(!rafId) rafId = requestAnimationFrame(tick); });
+  $("btnPause").addEventListener("click", function(){ clickSound(); playing = false; });
+  $("btnSkip").addEventListener("click", function(){ clickSound(); ensureAudio(); gotoSceneTime(time + SCENES[sceneIdx].duration - sceneTime + 0.01); });
+  $("btnRestart").addEventListener("click", function(){ clickSound(); ensureAudio(); time = 0; sceneIdx = 0; sceneTime = 0; playing = true; lastTick = null; startScene(0); if(!rafId) rafId = requestAnimationFrame(tick); });
+  $("btnMute").addEventListener("click", function(){ clickSound(); muted = !muted; $("btnMute").classList.toggle("muted", muted); });
+
+  // keyboard shortcuts
+  document.addEventListener("keydown", function(e){
+    if (e.code === "Space"){ e.preventDefault(); if (!started){ elStartBtn.click(); } else { playing = !playing; if(playing){ lastTick = null; if(!rafId) rafId = requestAnimationFrame(tick); } clickSound(); } }
+    if (e.code === "ArrowRight"){ $("btnSkip").click(); }
+    if (e.code === "ArrowLeft"){ $("btnRestart").click(); }
+    if (e.code === "KeyM"){ $("btnMute").click(); }
+  });
+
+  // init
+  elStart.style.display = "flex";
+  playing = false;
+
+})();
+</script>
+</body>
+</html>

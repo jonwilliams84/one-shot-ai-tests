@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>8‑Step Drum Machine & Synthesizer</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #111;
+      color: #eee;
+      margin: 0;
+      padding: 10px;
+    }
+
+    h1 {
+      text-align: center;
+      margin-bottom: 20px;
+    }
+
+    #controls {
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      gap: 15px;
+      margin-bottom: 15px;
+    }
+
+    #controls label {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    #sequencer .row {
+      display: grid;
+      grid-template-columns: 80px repeat(8, 1fr);
+      align-items: center;
+      margin-bottom: 4px;
+    }
+
+    #sequencer .cell {
+      height: 30px;
+      border: 1px solid #555;
+      margin: 2px;
+      background: #444;
+      cursor: pointer;
+    }
+
+    #sequencer .cell.active {
+      background: #4caf50;
+    }
+
+    #sequencer .cell.playing {
+      border-color: #ff9800;
+    }
+
+    canvas#waveform {
+      display: block;
+      margin: 20px auto;
+      background: #222;
+      border: 1px solid #555;
+    }
+  </style>
+</head>
+<body>
+  <h1>8‑Step Drum Machine</h1>
+  <div id="controls">
+    <label>
+      Tempo:
+      <input type="range" id="tempo" min="60" max="180" value="120" />
+      <span id="tempoVal">120</span> BPM
+    </label>
+    <button id="startBtn">Start</button>
+    <button id="randomizeBtn">Chaos Randomize</button>
+  </div>
+  <div id="sequencer"></div>
+  <canvas id="waveform" width="600" height="200"></canvas>
+  <script>
+    // ==== Audio setup ====
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    const masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0.8;
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 2048;
+    masterGain.connect(analyser);
+    analyser.connect(audioCtx.destination);
+
+    // ==== Instruments and pattern ====
+    const instruments = ["kick", "snare", "hihat"];
+    const pattern = {
+      kick: Array(8).fill(false),
+      snare: Array(8).fill(false),
+      hihat: Array(8).fill(false)
+    };
+    // default pattern
+    pattern.kick[0] = true;
+    pattern.kick[4] = true;
+    pattern.snare[2] = true;
+    pattern.snare[6] = true;
+    for (let i = 0; i < 8; i++) pattern.hihat[i] = true;
+
+    // ==== UI construction ====
+    function createSequencerUI() {
+      const container = document.getElementById("sequencer");
+      instruments.forEach(instr => {
+        const row = document.createElement("div");
+        row.className = "row";
+        const label = document.createElement("div");
+        label.textContent = instr.charAt(0).toUpperCase() + instr.slice(1);
+        row.appendChild(label);
+        for (let step = 0; step < 8; step++) {
+          const cell = document.createElement("div");
+          cell.className = "cell";
+          cell.dataset.instr = instr;
+          cell.dataset.step = step;
+          if (pattern[instr][step]) cell.classList.add("active");
+          cell.addEventListener("click", () => {
+            const isActive = cell.classList.toggle("active");
+            pattern[instr][step] = isActive;
+          });
+          row.appendChild(cell);
+        }
+        container.appendChild(row);
+      });
+    }
+    createSequencerUI();
+
+    // ==== Playback control ====
+    let isPlaying = false;
+    let currentStep = 0;
+    let stepTimer = null;
+
+    const startBtn = document.getElementById("startBtn");
+    startBtn.addEventListener("click", () => {
+      if (!isPlaying) {
+        start();
+      } else {
+        stop();
+      }
+    });
+
+    function start() {
+      audioCtx.resume();
+      isPlaying = true;
+      startBtn.textContent = "Stop";
+      currentStep = 0;
+      scheduleStep();
+    }
+
+    function stop() {
+      isPlaying = false;
+      startBtn.textContent = "Start";
+      clearTimeout(stepTimer);
+      clearStepHighlight();
+    }
+
+    function scheduleStep() {
+      if (!isPlaying) return;
+      const now = audioCtx.currentTime;
+      const scheduleTime = now + 0.05; // short look‑ahead
+      // trigger sounds for the current step
+      instruments.forEach(instr => {
+        if (pattern[instr][currentStep]) {
+          playSound(instr, scheduleTime);
+        }
+      });
+      highlightStep(currentStep);
+      // compute next step timing based on tempo (eighth‑note steps)
+      const bpm = Number(document.getElementById("tempo").value);
+      const stepSec = 60 / (bpm * 2);
+      currentStep = (currentStep + 1) % 8;
+      stepTimer = setTimeout(scheduleStep, stepSec * 1000);
+    }
+
+    function highlightStep(step) {
+      clearStepHighlight();
+      const cells = document.querySelectorAll(`.cell[data-step="${step}"]`);
+      cells.forEach(c => c.classList.add("playing"));
+    }
+
+    function clearStepHighlight() {
+      const playing = document.querySelectorAll('.cell.playing');
+      playing.forEach(c => c.classList.remove('playing'));
+    }
+
+    // ==== Tempo UI ====
+    const tempoSlider = document.getElementById("tempo");
+    const tempoVal = document.getElementById("tempoVal");
+    tempoSlider.addEventListener("input", e => {
+      tempoVal.textContent = e.target.value;
+    });
+
+    // ==== Chaos randomize ====
+    const randomBtn = document.getElementById("randomizeBtn");
+    randomBtn.addEventListener("click", () => {
+      instruments.forEach(instr => {
+        for (let step = 0; step < 8; step++) {
+          const on = Math.random() < 0.5;
+          pattern[instr][step] = on;
+          const cell = document.querySelector(`.cell[data-instr="${instr}"][data-step="${step}"]`);
+          if (cell) cell.classList.toggle("active", on);
+        }
+      });
+    });
+
+    // ==== Sound synthesis ====
+    // shared short noise buffer for snare & hi‑hat
+    const noiseBuffer = (function () {
+      const buffer = audioCtx.createBuffer(1, audioCtx.sampleRate * 0.2, audioCtx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+      return buffer;
+    })();
+
+    function playSound(name, time) {
+      switch (name) {
+        case "kick":
+          playKick(time);
+          break;
+        case "snare":
+          playSnare(time);
+          break;
+        case "hihat":
+          playHiHat(time);
+          break;
+      }
+    }
+
+    function playKick(time) {
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(150, time);
+      osc.frequency.exponentialRampToValueAtTime(50, time + 0.5);
+      gain.gain.setValueAtTime(1, time);
+      gain.gain.exponentialRampToValueAtTime(0.001, time + 0.5);
+      osc.connect(gain).connect(masterGain);
+      osc.start(time);
+      osc.stop(time + 0.5);
+    }
+
+    function playSnare(time) {
+      // noise component
+      const noise = audioCtx.createBufferSource();
+      noise.buffer = noiseBuffer;
+      const noiseFilter = audioCtx.createBiquadFilter();
+      noiseFilter.type = "highpass";
+      noiseFilter.frequency.setValueAtTime(1000, time);
+      const noiseGain = audioCtx.createGain();
+      noiseGain.gain.setValueAtTime(1, time);
+      noiseGain.gain.exponentialRampToValueAtTime(0.01, time + 0.2);
+      noise.connect(noiseFilter).connect(noiseGain).connect(masterGain);
+      noise.start(time);
+      noise.stop(time + 0.2);
+
+      // tonal component
+      const osc = audioCtx.createOscillator();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(200, time);
+      const oscGain = audioCtx.createGain();
+      oscGain.gain.setValueAtTime(0.5, time);
+      oscGain.gain.exponentialRampToValueAtTime(0.01, time + 0.2);
+      osc.connect(oscGain).connect(masterGain);
+      osc.start(time);
+      osc.stop(time + 0.2);
+    }
+
+    function playHiHat(time) {
+      const noise = audioCtx.createBufferSource();
+      noise.buffer = noiseBuffer;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = "highpass";
+      filter.frequency.setValueAtTime(8000, time);
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(1, time);
+      gain.gain.exponentialRampToValueAtTime(0.01, time + 0.05);
+      noise.connect(filter).connect(gain).connect(masterGain);
+      noise.start(time);
+      noise.stop(time + 0.05);
+    }
+
+    // ==== Waveform visualizer ====
+    const canvas = document.getElementById("waveform");
+    const canvasCtx = canvas.getContext("2d");
+    function drawWaveform() {
+      requestAnimationFrame(drawWaveform);
+      const width = canvas.width;
+      const height = canvas.height;
+      const bufferLength = analyser.fftSize;
+      const dataArray = new Uint8Array(bufferLength);
+      analyser.getByteTimeDomainData(dataArray);
+      canvasCtx.fillStyle = "#222";
+      canvasCtx.fillRect(0, 0, width, height);
+      canvasCtx.lineWidth = 2;
+      canvasCtx.strokeStyle = "#0f0";
+      canvasCtx.beginPath();
+      const sliceWidth = width / bufferLength;
+      let x = 0;
+      for (let i = 0; i < bufferLength; i++) {
+        const v = dataArray[i] / 128.0;
+        const y = v * height / 2;
+        if (i === 0) canvasCtx.moveTo(x, y);
+        else canvasCtx.lineTo(x, y);
+        x += sliceWidth;
+      }
+      canvasCtx.lineTo(width, height / 2);
+      canvasCtx.stroke();
+    }
+    drawWaveform();
+  </script>
+</body>
+</html>
+

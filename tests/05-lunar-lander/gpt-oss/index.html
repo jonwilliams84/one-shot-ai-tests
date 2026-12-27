@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Lunar Lander</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: #000;
+      height: 100%;
+    }
+    canvas {
+      display: block;
+      margin: auto;
+      background: #111;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gameCanvas" width="1200" height="700"></canvas>
+  <script>
+    // ----- Constants -------------------------------------------------------
+    const CANVAS_W = 1200;
+    const CANVAS_H = 700;
+    const DT = 1 / 60; // fixed physics step (seconds)
+    const TURN_RATE = 120; // deg per second
+    const GRAVITY = 40; // units/s^2 downwards
+    const THRUST = 100; // units/s^2 in nose direction
+    const FUEL_BURN = 12; // fuel per second while thrusting
+    const SAFE_DOWN_SPEED = 40; // units/s
+    const SAFE_SIDE_SPEED = 20; // units/s
+    const SAFE_ANGLE = 10; // degrees
+
+    // ----- Canvas & scaling -----------------------------------------------
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    let scale = 1;
+    function resizeCanvas() {
+      const sw = window.innerWidth;
+      const sh = window.innerHeight;
+      const sx = sw / CANVAS_W;
+      const sy = sh / CANVAS_H;
+      scale = Math.min(sx, sy);
+      canvas.style.width = (CANVAS_W * scale) + 'px';
+      canvas.style.height = (CANVAS_H * scale) + 'px';
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    // ----- Game state ------------------------------------------------------
+    const ship = {
+      x: 200,
+      y: 80,
+      vx: 60,
+      vy: 0,
+      angle: 0, // degrees, 0 = upright
+      fuel: 100,
+      width: 24,
+      height: 28,
+    };
+    const groundPoints = [
+      {x: 0,   y: 560},
+      {x: 150, y: 600},
+      {x: 300, y: 480},
+      {x: 450, y: 640},
+      {x: 600, y: 520},
+      {x: 750, y: 620},
+      {x: 850, y: 620},
+      {x: 950, y: 620},
+      {x: 1050, y: 540},
+      {x: 1200, y: 600},
+    ];
+    let status = 'flying'; // "flying", "landed", "crashed"
+    let score = 0;
+    let paused = false; // used for the test step() function
+    // Audio context (will be created on first key press)
+    let audioCtx = null;
+
+    // ----- Input handling --------------------------------------------------
+    const keys = { left: false, right: false, up: false };
+    document.addEventListener('keydown', e => {
+      // Ensure the AudioContext is resumed on the first user interaction.
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      switch (e.code) {
+        case 'ArrowLeft':  keys.left = true; break;
+        case 'ArrowRight': keys.right = true; break;
+        case 'ArrowUp':   keys.up = true; break;
+        case 'KeyR':      resetGame(); break;
+      }
+    });
+    document.addEventListener('keyup', e => {
+      switch (e.code) {
+        case 'ArrowLeft':  keys.left = false; break;
+        case 'ArrowRight': keys.right = false; break;
+        case 'ArrowUp':   keys.up = false; break;
+      }
+    });
+
+    // ----- Audio -----------------------------------------------------------
+    let engineOsc = null;
+    let engineGain = null;
+    function startEngineSound() {
+      if (!audioCtx || engineOsc) return;
+      engineOsc = audioCtx.createOscillator();
+      engineGain = audioCtx.createGain();
+      engineOsc.type = 'sawtooth';
+      engineOsc.frequency.value = 60; // low rumble
+      engineGain.gain.value = 0.2;
+      engineOsc.connect(engineGain).connect(audioCtx.destination);
+      engineOsc.start();
+    }
+    function stopEngineSound() {
+      if (!engineOsc) return;
+      engineOsc.stop();
+      engineOsc.disconnect();
+      if (engineGain) engineGain.disconnect();
+      engineOsc = null;
+      engineGain = null;
+    }
+    function playTone(freq, dur) {
+      if (!audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = 'square';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.2, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+      osc.connect(gain).connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + dur);
+    }
+    function playLandingSound() { playTone(440, 0.3); }
+    function playCrashSound()   { playTone(200, 0.5); }
+
+    // ----- Geometry helpers -----------------------------------------------
+    function getShipCorners() {
+      const w = ship.width, h = ship.height;
+      const rad = ship.angle * Math.PI / 180;
+      const cos = Math.cos(rad), sin = Math.sin(rad);
+      const pts = [
+        {x: -w/2, y: -h/2},
+        {x:  w/2, y: -h/2},
+        {x:  w/2, y:  h/2},
+        {x: -w/2, y:  h/2},
+      ];
+      return pts.map(p => ({
+        x: ship.x + p.x * cos - p.y * sin,
+        y: ship.y + p.x * sin + p.y * cos,
+      }));
+    }
+    function getShipXExtent() {
+      const corners = getShipCorners();
+      let minX = Infinity, maxX = -Infinity;
+      for (const c of corners) {
+        if (c.x < minX) minX = c.x;
+        if (c.x > maxX) maxX = c.x;
+      }
+      return {minX, maxX};
+    }
+    function getGroundY(x) {
+      // Linear interpolation on the ground polyline.
+      for (let i = 0; i < groundPoints.length - 1; i++) {
+        const p0 = groundPoints[i];
+        const p1 = groundPoints[i + 1];
+        if (x >= p0.x && x <= p1.x) {
+          const t = (x - p0.x) / (p1.x - p0.x);
+          return p0.y + t * (p1.y - p0.y);
+        }
+      }
+      return Infinity; // outside the defined ground range
+    }
+
+    // ----- Collision detection --------------------------------------------
+    function checkCollision() {
+      const corners = getShipCorners();
+      for (const c of corners) {
+        const groundY = getGroundY(c.x);
+        if (c.y >= groundY) return true;
+      }
+      return false;
+    }
+    function checkOffScreen() {
+      const corners = getShipCorners();
+      for (const c of corners) {
+        if (c.x < 0 || c.x > CANVAS_W || c.y < 0) return true;
+      }
+      return false;
+    }
+
+    // ----- Particle system -------------------------------------------------
+    const particles = [];
+    function emitEngineParticles() {
+      // Position at the rear (opposite direction of the nose).
+      const rad = ship.angle * Math.PI / 180;
+      const ex = -Math.sin(rad);
+      const ey =  Math.cos(rad);
+      const px = ship.x + ex * (ship.height / 2);
+      const py = ship.y + ey * (ship.height / 2);
+      for (let i = 0; i < 3; i++) {
+        const speed = 20 + Math.random() * 30;
+        const angle = rad + Math.PI + (Math.random() - 0.5) * 0.4;
+        particles.push({
+          x: px,
+          y: py,
+          vx: ship.vx + Math.cos(angle) * speed,
+          vy: ship.vy + Math.sin(angle) * speed,
+          life: 0,
+          maxLife: 0.5,
+          color: 'orange',
+        });
+      }
+    }
+    function emitCrashParticles() {
+      const corners = getShipCorners();
+      const count = 30;
+      for (let i = 0; i < count; i++) {
+        const corner = corners[i % 4];
+        const angle = Math.random() * 2 * Math.PI;
+        const speed = 50 + Math.random() * 150;
+        particles.push({
+          x: corner.x,
+          y: corner.y,
+          vx: Math.cos(angle) * speed,
+          vy: Math.sin(angle) * speed,
+          life: 0,
+          maxLife: 2,
+          color: 'red',
+        });
+      }
+    }
+    function updateParticles(dt) {
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.life += dt;
+        if (p.life >= p.maxLife) particles.splice(i, 1);
+      }
+    }
+
+    // ----- Physics step ----------------------------------------------------
+    function physicsStep(overrideControls) {
+      if (status !== 'flying') return;
+      // When an explicit control object is supplied (test hook), use its values.
+      // Otherwise fall back to the live key state.
+      const left = overrideControls ? !!overrideControls.left : keys.left;
+      const right = overrideControls ? !!overrideControls.right : keys.right;
+      const up = overrideControls ? !!overrideControls.up : keys.up;
+
+      // 1) Turn
+      if (left) ship.angle -= TURN_RATE * DT;
+      if (right) ship.angle += TURN_RATE * DT;
+      if (ship.angle > 180) ship.angle -= 360;
+      if (ship.angle < -180) ship.angle += 360;
+
+      // 2) Thrust & gravity
+      let thrusting = false;
+      if (up && ship.fuel > 0) {
+        thrusting = true;
+        const rad = ship.angle * Math.PI / 180;
+        const ax = THRUST * Math.sin(rad);
+        const ay = -THRUST * Math.cos(rad);
+        ship.vx += ax * DT;
+        ship.vy += ay * DT;
+        ship.fuel -= FUEL_BURN * DT;
+        if (ship.fuel < 0) ship.fuel = 0;
+      }
+      ship.vy += GRAVITY * DT; // gravity always applies
+
+      // 3) Position update
+      ship.x += ship.vx * DT;
+      ship.y += ship.vy * DT;
+
+      // Engine particles
+      if (thrusting) emitEngineParticles();
+
+      // Collision detection
+      if (checkCollision()) {
+        const {minX, maxX} = getShipXExtent();
+        const overPad = minX >= 850 && maxX <= 950;
+        const safeV = ship.vy <= SAFE_DOWN_SPEED;
+        const safeH = Math.abs(ship.vx) <= SAFE_SIDE_SPEED;
+        const safeA = Math.abs(ship.angle) <= SAFE_ANGLE;
+        if (overPad && safeV && safeH && safeA) {
+          status = 'landed';
+          score = 1000 + Math.floor(ship.fuel) * 10;
+          playLandingSound();
+        } else {
+          status = 'crashed';
+          score = 0;
+          emitCrashParticles();
+          playCrashSound();
+        }
+        stopEngineSound();
+        return;
+      }
+      // Off‑screen crash
+      if (checkOffScreen()) {
+        status = 'crashed';
+        score = 0;
+        emitCrashParticles();
+        playCrashSound();
+        stopEngineSound();
+        return;
+      }
+
+      // Engine sound management
+      if (thrusting) startEngineSound();
+      else stopEngineSound();
+    }
+
+    // ----- Rendering -------------------------------------------------------
+    function draw() {
+      ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+
+      // Ground
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#654321';
+      ctx.beginPath();
+      ctx.moveTo(groundPoints[0].x, groundPoints[0].y);
+      for (let i = 1; i < groundPoints.length; i++) {
+        ctx.lineTo(groundPoints[i].x, groundPoints[i].y);
+      }
+      ctx.stroke();
+
+      // Landing pad (different colour)
+      ctx.strokeStyle = '#00AA00';
+      ctx.beginPath();
+      ctx.moveTo(850, 620);
+      ctx.lineTo(950, 620);
+      ctx.stroke();
+
+      // Particles
+      for (const p of particles) {
+        const alpha = 1 - p.life / p.maxLife;
+        ctx.fillStyle = p.color;
+        ctx.globalAlpha = alpha;
+        ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+      }
+      ctx.globalAlpha = 1;
+
+      // Ship
+      ctx.save();
+      ctx.translate(ship.x, ship.y);
+      ctx.rotate(ship.angle * Math.PI / 180);
+      // Body
+      ctx.fillStyle = '#CCCCCC';
+      ctx.fillRect(-ship.width / 2, -ship.height / 2, ship.width, ship.height);
+      // Simple nose triangle for visual cue
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.moveTo(-ship.width / 2, -ship.height / 2);
+      ctx.lineTo(ship.width / 2, -ship.height / 2);
+      ctx.lineTo(0, -ship.height / 2 - 6);
+      ctx.closePath();
+      ctx.fill();
+      // Flame when thrusting
+      if ((keys.up && ship.fuel > 0 && status === 'flying')) {
+        ctx.fillStyle = 'orange';
+        ctx.beginPath();
+        const flameH = 12;
+        ctx.moveTo(-ship.width / 4, ship.height / 2);
+        ctx.lineTo(ship.width / 4, ship.height / 2);
+        ctx.lineTo(0, ship.height / 2 + flameH);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+
+      // UI – top left
+      const lineHeight = 20;
+      ctx.font = '16px monospace';
+      const texts = [
+        `Fuel: ${Math.floor(ship.fuel)}`,
+        `Downward speed: ${ship.vy.toFixed(2)}`,
+        `Sideways speed: ${ship.vx.toFixed(2)}`,
+        `Angle: ${ship.angle.toFixed(1)}°`,
+      ];
+      texts.forEach((txt, i) => {
+        let col = 'black';
+        if (i === 1) col = ship.vy <= SAFE_DOWN_SPEED ? 'green' : 'red';
+        else if (i === 2) col = Math.abs(ship.vx) <= SAFE_SIDE_SPEED ? 'green' : 'red';
+        ctx.fillStyle = col;
+        ctx.fillText(txt, 10, 20 + i * lineHeight);
+      });
+
+      // End‑of‑game message
+      if (status !== 'flying') {
+        ctx.fillStyle = status === 'landed' ? 'lime' : 'red';
+        ctx.font = '48px sans-serif';
+        const msg = status === 'landed' ? `LANDED! Score: ${score}` : 'CRASHED!';
+        const metrics = ctx.measureText(msg);
+        ctx.fillText(msg, (CANVAS_W - metrics.width) / 2, CANVAS_H / 2);
+      }
+    }
+
+    // ----- Main loop -------------------------------------------------------
+    function gameLoop() {
+      if (!paused) {
+        physicsStep();
+        updateParticles(DT);
+      }
+      draw();
+      requestAnimationFrame(gameLoop);
+    }
+    requestAnimationFrame(gameLoop);
+
+    // ----- Reset function --------------------------------------------------
+    function resetGame() {
+      ship.x = 200;
+      ship.y = 80;
+      ship.vx = 60;
+      ship.vy = 0;
+      ship.angle = 0;
+      ship.fuel = 100;
+      status = 'flying';
+      score = 0;
+      particles.length = 0;
+      stopEngineSound();
+    }
+
+    // ----- Test hook -------------------------------------------------------
+    window.lander = {
+      state: function() {
+        return {
+          x: ship.x,
+          y: ship.y,
+          vx: ship.vx,
+          vy: ship.vy,
+          angle: ship.angle,
+          fuel: ship.fuel,
+          status: status,
+          score: score,
+        };
+      },
+      reset: function() { resetGame(); },
+      step: function(n, input) {
+        // Pause the regular clock, perform n steps, then resume.
+        paused = true;
+        for (let i = 0; i < n; i++) {
+          physicsStep(input);
+          updateParticles(DT);
+          draw();
+        }
+        paused = false;
+      },
+    };
+  </script>
+</body>
+</html>

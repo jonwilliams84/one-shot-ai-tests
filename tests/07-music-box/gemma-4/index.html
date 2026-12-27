@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Web Audio Music Box</title>
+    <style>
+        body {
+            background: #1a1a1a;
+            color: #eee;
+            font-family: sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+        #controls {
+            margin-bottom: 20px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+        button {
+            padding: 10px 20px;
+            font-size: 16px;
+            cursor: pointer;
+            background: #333;
+            color: white;
+            border: 1px solid #555;
+            border-radius: 4px;
+        }
+        button:hover { background: #444; }
+        button.active { background: #666; border-color: #888; }
+        button#playStop {
+            font-weight: bold;
+            background: #2c5d2c;
+        }
+        button#playStop.playing {
+            background: #5d2c2c;
+        }
+        canvas {
+            background: #000;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            border: 1px solid #333;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="controls">
+        <button id="playStop">Play</button>
+        <button class="mute-btn" data-part="lead">Mute Lead</button>
+        <button class="mute-btn" data-part="bass">Mute Bass</button>
+        <button class="mute-btn" data-part="kick">Mute Kick</button>
+        <button class="mute-btn" data-part="snare">Mute Snare</button>
+        <button class="mute-btn" data-part="hat">Mute Hat</button>
+    </div>
+    <canvas id="pianoRoll"></canvas>
+
+    <script>
+        const BPM = 120;
+        const BEAT_DURATION = 60 / BPM;
+        const BAR_DURATION = BEAT_DURATION * 4;
+        const TOTAL_BARS = 8;
+        const TOTAL_DURATION = BAR_DURATION * TOTAL_BARS;
+
+        const NOTES = {
+            'C': 0, 'C#': 1, 'Db': 1, 'D': 2, 'D#': 3, 'Eb': 3, 'E': 4, 'F': 5, 
+            'F#': 6, 'Gb': 6, 'G': 7, 'G#': 8, 'Ab': 8, 'A': 9, 'A#': 10, 'Bb': 10, 'B': 11
+        };
+
+        function getFreq(noteStr) {
+            if (noteStr === 'R') return null;
+            const match = noteStr.match(/^([A-G]#?)([0-9])$/);
+            if (!match) return null;
+            const name = match[1];
+            const octave = parseInt(match[2]);
+            const semitones = NOTES[name] + octave * 12;
+            // A4 is 440Hz. A4 is index 9 + 4*12 = 57.
+            return 440 * Math.pow(2, (semitones - 57) / 12);
+        }
+
+        const LEAD_TUNE = [
+            // Bar 1
+            { note: 'E5', beats: 1 }, { note: 'G5', beats: 0.5 }, { note: 'A5', beats: 0.5 }, { note: 'B5', beats: 1 }, { note: 'A5', beats: 1 },
+            // Bar 2
+            { note: 'G5', beats: 1.5 }, { note: 'E5', beats: 0.5 }, { note: 'D5', beats: 1 }, { note: 'R', beats: 1 },
+            // Bar 3
+            { note: 'C5', beats: 1 }, { note: 'E5', beats: 0.5 }, { note: 'G5', beats: 0.5 }, { note: 'A5', beats: 1 }, { note: 'G5', beats: 1 },
+            // Bar 4
+            { note: 'F#5', beats: 2 }, { note: 'D5', beats: 1 }, { note: 'R', beats: 1 },
+            // Bar 5
+            { note: 'E5', beats: 1 }, { note: 'G5', beats: 0.5 }, { note: 'A5', beats: 0.5 }, { note: 'B5', beats: 1 }, { note: 'D6', beats: 1 },
+            // Bar 6
+            { note: 'C6', beats: 1.5 }, { note: 'B5', beats: 0.5 }, { note: 'A5', beats: 1 }, { note: 'R', beats: 1 },
+            // Bar 7
+            { note: 'G5', beats: 0.5 }, { note: 'A5', beats: 0.5 }, { note: 'B5', beats: 1 }, { note: 'F#5', beats: 1 }, { note: 'D5', beats: 1 },
+            // Bar 8
+            { note: 'E5', beats: 3 }, { note: 'R', beats: 1 },
+        ];
+
+        const BASS_TUNE = [
+            // Bar 1
+            { note: 'E2', beats: 1 }, { note: 'E2', beats: 1 }, { note: 'B2', beats: 1 }, { note: 'E2', beats: 1 },
+            // Bar 2
+            { note: 'G2', beats: 1 }, { note: 'G2', beats: 1 }, { note: 'D3', beats: 1 }, { note: 'G2', beats: 1 },
+            // Bar 3
+            { note: 'C3', beats: 1 }, { note: 'C3', beats: 1 }, { note: 'G2', beats: 1 }, { note: 'C3', beats: 1 },
+            // Bar 4
+            { note: 'D3', beats: 1 }, { note: 'D3', beats: 1 }, { note: 'A2', beats: 1 }, { note: 'D3', beats: 1 },
+            // Bar 5
+            { note: 'E2', beats: 1 }, { note: 'E2', beats: 1 }, { note: 'B2', beats: 1 }, { note: 'E2', beats: 1 },
+            // Bar 6
+            { note: 'A2', beats: 1 }, { note: 'A2', beats: 1 }, { note: 'E3', beats: 1 }, { note: 'A2', beats: 1 },
+            // Bar 7
+            { note: 'G2', beats: 1 }, { note: 'G2', beats: 1 }, { note: 'D3', beats: 1 }, { note: 'D3', beats: 1 },
+            // Bar 8
+            { note: 'E2', beats: 1 }, { note: 'B2', beats: 1 }, { note: 'E2', beats: 1 }, { note: 'R', beats: 1 },
+        ];
+
+        const DRUM_TUNE = {
+            kick: [0, 2], // beats in bar
+            snare: [1, 3],
+            hat: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]
+        };
+
+        // Calculate start times
+        function calculateTimings(tune) {
+            let currentTime = 0;
+            return tune.map(item => {
+                const start = currentTime;
+                const duration = item.beats * BEAT_DURATION;
+                currentTime += duration;
+                return { ...item, start, duration };
+            });
+        }
+
+        const leadTimings = calculateTimings(LEAD_TUNE);
+        const bassTimings = calculateTimings(BASS_TUNE);
+
+        // Mute states
+        const mutes = { lead: false, bass: false, kick: false, snare: false, hat: false };
+
+        // Instrument Synthesizers
+        function playLead(ctx, time, note, duration, gainNode) {
+            const freq = getFreq(note);
+            if (!freq) return;
+            const osc = ctx.createOscillator();
+            const env = ctx.createGain();
+            
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(freq, time);
+            
+            env.gain.setValueAtTime(0, time);
+            env.gain.linearRampToValueAtTime(0.3, time + 0.01);
+            env.gain.exponentialRampToValueAtTime(0.001, time + duration);
+            
+            osc.connect(env);
+            env.connect(gainNode);
+            
+            osc.start(time);
+            osc.stop(time + duration);
+        }
+
+        function playBass(ctx, time, note, duration, gainNode) {
+            const freq = getFreq(note);
+            if (!freq) return;
+            const osc = ctx.createOscillator();
+            const env = ctx.createGain();
+            
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, time);
+            
+            env.gain.setValueAtTime(0, time);
+            env.gain.linearRampToValueAtTime(0.4, time + 0.02);
+            env.gain.linearRampToValueAtTime(0, time + duration - 0.02);
+            
+            osc.connect(env);
+            env.connect(gainNode);
+            
+            osc.start(time);
+            osc.stop(time + duration);
+        }
+
+        function playKick(ctx, time, gainNode) {
+            const osc = ctx.createOscillator();
+            const env = ctx.createGain();
+            
+            osc.frequency.setValueAtTime(150, time);
+            osc.frequency.exponentialRampToValueAtTime(40, time + 0.1);
+            
+            env.gain.setValueAtTime(0, time);
+            env.gain.linearRampToValueAtTime(0.5, time + 0.01);
+            env.gain.exponentialRampToValueAtTime(0.001, time + 0.2);
+            
+            osc.connect(env);
+            env.connect(gainNode);
+            
+            osc.start(time);
+            osc.stop(time + 0.2);
+        }
+
+        function playSnare(ctx, time, gainNode) {
+            const noise = ctx.createBufferSource();
+            const bufferSize = ctx.sampleRate * 0.2;
+            const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+            noise.buffer = buffer;
+
+            const filter = ctx.createBiquadFilter();
+            filter.type = 'highpass';
+            filter.frequency.setValueAtTime(1000, time);
+
+            const env = ctx.createGain();
+            env.gain.setValueAtTime(0, time);
+            env.gain.linearRampToValueAtTime(0.3, time + 0.01);
+            env.gain.exponentialRampToValueAtTime(0.001, time + 0.2);
+
+            noise.connect(filter);
+            filter.connect(env);
+            env.connect(gainNode);
+            
+            noise.start(time);
+            noise.stop(time + 0.2);
+        }
+
+        function playHat(ctx, time, gainNode) {
+            const noise = ctx.createBufferSource();
+            const bufferSize = ctx.sampleRate * 0.05;
+            const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+            noise.buffer = buffer;
+
+            const filter = ctx.createBiquadFilter();
+            filter.type = 'highpass';
+            filter.frequency.setValueAtTime(7000, time);
+
+            const env = ctx.createGain();
+            env.gain.setValueAtTime(0, time);
+            env.gain.linearRampToValueAtTime(0.1, time + 0.005);
+            env.gain.exponentialRampToValueAtTime(0.001, time + 0.05);
+
+            noise.connect(filter);
+            filter.connect(env);
+            env.connect(gainNode);
+            
+            noise.start(time);
+            noise.stop(time + 0.05);
+        }
+
+        // Main Audio Logic
+        let audioCtx = null;
+        let isPlaying = false;
+        let startTime = 0;
+        let loopTimer = null;
+        let masterGain = null;
+        const trackGains = {};
+
+        function initAudio() {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            masterGain = audioCtx.createGain();
+            masterGain.gain.setValueAtTime(0.7, audioCtx.currentTime);
+            masterGain.connect(audioCtx.destination);
+
+            ['lead', 'bass', 'kick', 'snare', 'hat'].forEach(part => {
+                const g = audioCtx.createGain();
+                g.connect(masterGain);
+                trackGains[part] = g;
+                g.gain.setValueAtTime(1, audioCtx.currentTime);
+            });
+        }
+
+        function startPlayback() {
+            if (!audioCtx) initAudio();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            
+            isPlaying = true;
+            startTime = audioCtx.currentTime;
+            
+            scheduleFullLoop(startTime);
+            
+            loopTimer = setInterval(() => {
+                const elapsed = audioCtx.currentTime - startTime;
+                if (elapsed >= TOTAL_DURATION) {
+                    startTime += TOTAL_DURATION;
+                    scheduleFullLoop(startTime);
+                }
+            }, 100);
+            
+            document.getElementById('playStop').textContent = 'Stop';
+            document.getElementById('playStop').classList.add('playing');
+        }
+
+        function stopPlayback() {
+            isPlaying = false;
+            clearInterval(loopTimer);
+            if (audioCtx) {
+                audioCtx.suspend();
+            }
+            document.getElementById('playStop').textContent = 'Play';
+            document.getElementById('playStop').classList.remove('playing');
+        }
+
+        function scheduleFullLoop(loopStart) {
+            leadTimings.forEach(n => {
+                if (!mutes.lead) playLead(audioCtx, loopStart + n.start, n.note, n.duration, trackGains.lead);
+            });
+            bassTimings.forEach(n => {
+                if (!mutes.bass) playBass(audioCtx, loopStart + n.start, n.note, n.duration, trackGains.bass);
+            });
+            for (let bar = 0; bar < TOTAL_BARS; bar++) {
+                const barStart = bar * BAR_DURATION;
+                DRUM_TUNE.kick.forEach(beat => {
+                    if (!mutes.kick) playKick(audioCtx, loopStart + barStart + beat * BEAT_DURATION, trackGains.kick);
+                });
+                DRUM_TUNE.snare.forEach(beat => {
+                    if (!mutes.snare) playSnare(audioCtx, loopStart + barStart + beat * BEAT_DURATION, trackGains.snare);
+                });
+                DRUM_TUNE.hat.forEach(beat => {
+                    if (!mutes.hat) playHat(audioCtx, loopStart + barStart + beat * BEAT_DURATION, trackGains.hat);
+                });
+            }
+        }
+
+        // Rendering Hook
+        window.musicbox = {
+            render: async function(parts) {
+                const offlineCtx = new OfflineAudioContext(2, 44100 * 16, 44100);
+                const offMaster = offlineCtx.createGain();
+                offMaster.gain.setValueAtTime(0.7, 0);
+                offMaster.connect(offlineCtx.destination);
+
+                const offGains = {};
+                ['lead', 'bass', 'kick', 'snare', 'hat'].forEach(part => {
+                    const g = offlineCtx.createGain();
+                    g.connect(offMaster);
+                    offGains[part] = g;
+                });
+
+                if (parts.includes('lead')) {
+                    leadTimings.forEach(n => playLead(offlineCtx, n.start, n.note, n.duration, offGains.lead));
+                }
+                if (parts.includes('bass')) {
+                    bassTimings.forEach(n => playBass(offlineCtx, n.start, n.note, n.duration, offGains.bass));
+                }
+                if (parts.includes('kick')) {
+                    for (let bar = 0; bar < TOTAL_BARS; bar++) {
+                        const barStart = bar * BAR_DURATION;
+                        DRUM_TUNE.kick.forEach(beat => playKick(offlineCtx, barStart + beat * BEAT_DURATION, offGains.kick));
+                    }
+                }
+                if (parts.includes('snare')) {
+                    for (let bar = 0; bar < TOTAL_BARS; bar++) {
+                        const barStart = bar * BAR_DURATION;
+                        DRUM_TUNE.snare.forEach(beat => playSnare(offlineCtx, barStart + beat * BEAT_DURATION, offGains.snare));
+                    }
+                }
+                if (parts.includes('hat')) {
+                    for (let bar = 0; bar < TOTAL_BARS; bar++) {
+                        const barStart = bar * BAR_DURATION;
+                        DRUM_TUNE.hat.forEach(beat => playHat(offlineCtx, barStart + beat * BEAT_DURATION, offGains.hat));
+                    }
+                }
+
+                return await offlineCtx.startRendering();
+            }
+        };
+
+        // Visuals
+        const canvas = document.getElementById('pianoRoll');
+        const ctx = canvas.getContext('2d');
+        canvas.width = 800;
+        canvas.height = 400;
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            const margin = 40;
+            const rollWidth = canvas.width - margin * 2;
+            const rollHeight = 250;
+            const startY = margin;
+
+            // Grid
+            ctx.strokeStyle = '#333';
+            ctx.beginPath();
+            for (let i = 0; i <= TOTAL_BARS; i++) {
+                const x = margin + (i / TOTAL_BARS) * rollWidth;
+                ctx.moveTo(x, startY);
+                ctx.lineTo(x, startY + rollHeight);
+            }
+            ctx.stroke();
+
+            // Lead and Bass piano roll
+            const allLeadBass = [...leadTimings, ...bassTimings];
+            let minFreq = Infinity, maxFreq = -Infinity;
+            allLeadBass.forEach(n => {
+                const f = getFreq(n.note);
+                if (f) {
+                    minFreq = Math.min(minFreq, f);
+                    maxFreq = Math.max(maxFreq, f);
+                }
+            });
+
+            const freqRange = maxFreq - minFreq;
+            function getY(note) {
+                const f = getFreq(note);
+                if (!f) return null;
+                return startY + rollHeight - ((f - minFreq) / freqRange) * rollHeight;
+            }
+
+            // Lead notes
+            ctx.fillStyle = '#4af';
+            leadTimings.forEach(n => {
+                const y = getY(n.note);
+                if (y === null) return;
+                const x = margin + (n.start / TOTAL_DURATION) * rollWidth;
+                const w = (n.duration / TOTAL_DURATION) * rollWidth;
+                ctx.fillRect(x, y - 2, w, 4);
+            });
+
+            // Bass notes
+            ctx.fillStyle = '#f4a';
+            bassTimings.forEach(n => {
+                const y = getY(n.note);
+                if (y === null) return;
+                const x = margin + (n.start / TOTAL_DURATION) * rollWidth;
+                const w = (n.duration / TOTAL_DURATION) * rollWidth;
+                ctx.fillRect(x, y - 2, w, 4);
+            });
+
+            // Drum rows
+            const drumYStart = startY + rollHeight + 40;
+            const drumRowHeight = 20;
+            const drumParts = ['kick', 'snare', 'hat'];
+            
+            drumParts.forEach((part, i) => {
+                const y = drumYStart + i * drumRowHeight;
+                ctx.fillStyle = '#555';
+                ctx.fillText(part, 10, y + 10);
+                
+                ctx.fillStyle = '#aaa';
+                for (let bar = 0; bar < TOTAL_BARS; bar++) {
+                    const barStart = bar * BAR_DURATION;
+                    DRUM_TUNE[part].forEach(beat => {
+                        const start = barStart + beat * BEAT_DURATION;
+                        const x = margin + (start / TOTAL_DURATION) * rollWidth;
+                        ctx.fillRect(x, y, 4, 10);
+                    });
+                }
+            });
+
+            // Playhead
+            if (isPlaying) {
+                const elapsed = (audioCtx.currentTime - startTime) % TOTAL_DURATION;
+                const px = margin + (elapsed / TOTAL_DURATION) * rollWidth;
+                ctx.strokeStyle = '#fff';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(px, startY);
+                ctx.lineTo(px, drumYStart + 3 * drumRowHeight);
+                ctx.stroke();
+
+                // Highlight playing notes
+                ctx.fillStyle = 'white';
+                leadTimings.forEach(n => {
+                    if (elapsed >= n.start && elapsed < n.start + n.duration) {
+                        const y = getY(n.note);
+                        if (y) {
+                            const x = margin + (n.start / TOTAL_DURATION) * rollWidth;
+                            const w = (n.duration / TOTAL_DURATION) * rollWidth;
+                            ctx.fillRect(x, y - 4, w, 8);
+                        }
+                    }
+                });
+                bassTimings.forEach(n => {
+                    if (elapsed >= n.start && elapsed < n.start + n.duration) {
+                        const y = getY(n.note);
+                        if (y) {
+                            const x = margin + (n.start / TOTAL_DURATION) * rollWidth;
+                            const w = (n.duration / TOTAL_DURATION) * rollWidth;
+                            ctx.fillRect(x, y - 4, w, 8);
+                        }
+                    }
+                });
+            }
+
+            requestAnimationFrame(draw);
+        }
+
+        // UI Events
+        document.getElementById('playStop').addEventListener('click', () => {
+            if (isPlaying) stopPlayback(); else startPlayback();
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                e.preventDefault();
+                if (isPlaying) stopPlayback(); else startPlayback();
+            }
+        });
+
+        document.querySelectorAll('.mute-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const part = btn.dataset.part;
+                mutes[part] = !mutes[part];
+                btn.classList.toggle('active');
+                btn.textContent = mutes[part] ? `Unmute ${part}` : `Mute ${part}`;
+                
+                if (audioCtx && trackGains[part]) {
+                    trackGains[part].gain.setValueAtTime(mutes[part] ? 0 : 1, audioCtx.currentTime);
+                }
+            });
+        });
+
+        draw();
+    </script>
+</body>
+</html>

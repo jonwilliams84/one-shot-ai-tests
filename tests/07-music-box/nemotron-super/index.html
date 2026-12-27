@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Music Box</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    background: #0b1120;
+    color: #e2e8f0;
+    margin: 0;
+    padding: 16px;
+  }
+  h1 { font-size: 17px; margin: 0 0 10px 0; letter-spacing: 0.05em; }
+  .controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .mutes { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+  button { font-size: 13px; padding: 6px 11px; border-radius: 6px; border: 1px solid #334155; background: #1e293b; color: #cbd5e1; cursor: pointer; }
+  button:hover { background: #334155; }
+  #play { background: #22c55e; border-color: #16a34a; color: white; font-weight: 700; }
+  #play.stopped { background: #ef4444; border-color: #dc2626; }
+  button.mute.muted { background: #7f1d1d; border-color: #7f1d1d; color: #fecaca; }
+  #status { font-size: 12.5px; color: #94a3b8; margin: 6px 0 2px 0; min-height: 18px; }
+  canvas { display: block; background: #070a12; border: 1px solid #1e293b; border-radius: 8px; margin-top: 8px; max-width: 100%; height: auto; }
+  .hint { font-size: 12px; color: #64748b; margin-top: 6px; }
+</style>
+</head>
+<body>
+<h1>Music Box — Web Audio API</h1>
+<div class="controls">
+  <button id="play">Play</button>
+  <div class="mutes">
+    <button class="mute" data-part="lead">Mute Lead</button>
+    <button class="mute" data-part="bass">Mute Bass</button>
+    <button class="mute" data-part="kick">Mute Kick</button>
+    <button class="mute" data-part="snare">Mute Snare</button>
+    <button class="mute" data-part="hat">Mute Hat</button>
+  </div>
+</div>
+<div id="status">Click Play (or press Space). The tune loops every 16 s.</div>
+<canvas id="roll" width="1000" height="700"></canvas>
+<p class="hint">Piano roll: 8 bars across; lead and bass are pitched on the vertical grid in different colours; drums on the three rows underneath. The playhead moves with the sound and the active note lights up.</p>
+<script>
+"use strict";
+
+// ---------- Constants ----------
+const SR = 44100;
+const BPM = 120;
+const BEAT = 60 / BPM;            // 0.5 s
+const BAR = 4 * BEAT;             // 2 s
+const BARS = 8;
+const DURATION = BARS * BAR;      // 16 s exactly
+
+const NOTE_NAMES = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+function midiOf(name) {
+  const m = /^([A-G]#?)(\d+)$/.exec(name);
+  if (!m) return null;
+  const idx = NOTE_NAMES.indexOf(m[1] + m[2]);
+  return (Number(m[3]) + 1) * 12 + idx;
+}
+function freqOf(name) {
+  const m = midiOf(name);
+  return m == null ? 0 : 440 * Math.pow(2, (m - 69) / 12); // A4 = 440, equal temperament
+}
+
+// ---------- Tune data ----------
+const LEAD_BARS = [
+  ['E5:1','G5:0.5','A5:0.5','B5:1','A5:1'],
+  ['G5:1.5','E5:0.5','D5:1','R:1'],
+  ['C5:1','E5:0.5','G5:0.5','A5:1','G5:1'],
+  ['F#5:2','D5:1','R:1'],
+  ['E5:1','G5:0.5','A5:0.5','B5:1','D6:1'],
+  ['C6:1.5','B5:0.5','A5:1','R:1'],
+  ['G5:0.5','A5:0.5','B5:1','F#5:1','D5:1'],
+  ['E5:3','R:1']
+];
+
+const BASS_BARS = [
+  ['E2','E2','B2','E2'],
+  ['G2','G2','D3','G2'],
+  ['C3','C3','G2','C3'],
+  ['D3','D3','A2','D3'],
+  ['E2','E2','B2','E2'],
+  ['A2','A2','E3','A2'],
+  ['G2','G2','D3','D3'],
+  ['E2','B2','E2','R']
+];
+
+const baseEvents = [];   // {t, dur, freq, midi, part, name}  (times within one 16 s pass)
+const drumTimes = { kick: [], snare: [], hat: [] };
+
+function addEvent(part, tBeat, beats, name) {
+  const m = /^([A-G]#?)(\d+)$/.exec(name);
+  if (m === null) return; // rest
+  baseEvents.push({
+    part, t: tBeat * BEAT, dur: beats * BEAT,
+    freq: freqOf(name), midi: (Number(m[2]) + 1) * 12 + NOTE_NAMES.indexOf(m[1]),
+    name
+  });
+}
+
+LEAD_BARS.forEach((bar, bi) => {
+  let beat = 0;
+  bar.forEach(tok => {
+    const m = tok.match(/^([A-G]#?\d):([0-9]+(?:\.[0-9]+)?)$/);
+    if (m) addEvent('lead', bi * 4 + beat, Number(m[2]), m[1]);
+    beat += Number(m[2]);
+  });
+});
+
+BASS_BARS.forEach((bar, bi) => {
+  bar.forEach((name, i) => { addEvent('bass', bi * 4 + i, 1, name); });
+});
+
+for (let bi = 0; bi < BARS; bi++) {
+  const barStart = bi * 4; // beats, 0-based
+  drumTimes.kick.push({ t: (barStart + 0) * BEAT, dur: 0.5 });  // beats 1 and 3
+  drumTimes.kick.push({ t: (barStart + 2) * BEAT, dur: 0.5 });
+  drumTimes.snare.push({ t: (barStart + 1) * BEAT, dur: 0.5 }); // beats 2 and 4
+  drumTimes.snare.push({ t: (barStart + 3) * BEAT, dur: 0.5 });
+  for (let h = 0; h < 8; h++) drumTimes.hat.push({ t: (barStart + h * 0.5) * BEAT, dur: 0.25 }); // every half beat
+}
+
+// ---------- Shared noise buffer ----------
+const noiseBuf = (() => {
+  const len = SR * 0.5;
+  const buf = new Float32Array(len);
+  for (let i = 0; i < len; i++) buf[i] = Math.random() * 2 - 1;
+  return buf;
+})();
+
+// ---------- Synthesis (same for live and offline render) ----------
+// Every note: oscillator(s) -> envelope gain -> filter -> part gain bus.
+// All gains start and end at 0 so there are no clicks at note boundaries.
+function note(ctx, when, freq, dur, part, outGain) {
+  const g = ctx.createGain();
+  const f = ctx.createBiquadFilter();
+  const end = when + dur;
+
+  if (part === 'lead') {
+    const o1 = ctx.createOscillator();
+    const o2 = ctx.createOscillator();
+    o1.type = 'sawtooth'; o2.type = 'sawtooth';
+    o1.frequency.setValueAtTime(freq, when);
+    o2.frequency.setValueAtTime(freq, when);
+    o1.detune.value = -6; o2.detune.value = 6; // subtle chorus width
+    o1.connect(g); o2.connect(g);
+    g.gain.setValueAtTime(0, when);
+    g.gain.linearRampToValueAtTime(0.16, when + 0.01);
+    g.gain.linearRampToValueAtTime(0.10, when + 0.07);
+    g.gain.linearRampToValueAtTime(0, end);
+    f.type = 'lowpass'; f.Q.value = 1;
+    f.frequency.setValueAtTime(2800, when);
+    f.frequency.exponentialRampToValueAtTime(650, Math.max(end, when + 0.06));
+    g.connect(f); f.connect(outGain);
+    o1.start(when); o2.start(when);
+    o1.stop(end); o2.stop(end);
+  } else if (part === 'bass') {
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(freq, when);
+    o.connect(g);
+    g.gain.setValueAtTime(0, when);
+    g.gain.linearRampToValueAtTime(0.15, when + 0.05);
+    g.gain.linearRampToValueAtTime(0.11, when + 0.18);
+    g.gain.linearRampToValueAtTime(0, end);
+    f.type = 'lowpass'; f.frequency.value = 520; f.Q.value = 1;
+    g.connect(f); f.connect(outGain);
+    o.start(when); o.stop(end);
+  } else if (part === 'kick') {
+    const o = ctx.createOscillator(); o.type = 'sine';
+    o.frequency.setValueAtTime(150, when);
+    o.frequency.exponentialRampToValueAtTime(42, end);
+    o.connect(g);
+    g.gain.setValueAtTime(0, when);
+    g.gain.linearRampToValueAtTime(0.22, when + 0.008);
+    g.gain.linearRampToValueAtTime(0, end);
+    g.connect(outGain);
+    o.start(when); o.stop(end);
+    const n = ctx.createBufferSource(); n.buffer = noiseBuf;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, when);
+    ng.gain.linearRampToValueAtTime(0.045, when + 0.01);
+    ng.gain.linearRampToValueAtTime(0, when + 0.05);
+    n.connect(ng); ng.connect(outGain);
+    n.start(when); n.stop(when + 0.05);
+  } else if (part === 'snare') {
+    const n = ctx.createBufferSource(); n.buffer = noiseBuf;
+    const f = ctx.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 1400; f.Q.value = 2.5;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, when);
+    ng.gain.linearRampToValueAtTime(0.11, when + 0.006);
+    ng.gain.linearRampToValueAtTime(0, when + 0.17);
+    n.connect(f); f.connect(ng); ng.connect(outGain);
+    n.start(when); n.stop(when + 0.18);
+    const o = ctx.createOscillator(); o.type = 'sine'; o.frequency.value = 160;
+    const og = ctx.createGain();
+    og.gain.setValueAtTime(0, when);
+    og.gain.linearRampToValueAtTime(0.05, when + 0.01);
+    og.gain.linearRampToValueAtTime(0, when + 0.1);
+    o.connect(og); og.connect(outGain);
+    o.start(when); o.stop(when + 0.11);
+  } else if (part === 'hat') {
+    const n = ctx.createBufferSource(); n.buffer = noiseBuf;
+    const f = ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 3000;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0, when);
+    ng.gain.linearRampToValueAtTime(0.065, when + 0.003);
+    ng.gain.linearRampToValueAtTime(0, when + 0.11);
+    n.connect(f); f.connect(ng); ng.connect(outGain);
+    n.start(when); n.stop(when + 0.12);
+  }
+}
+
+// ---------- Live playback ----------
+let ac = null;
+let startTime = 0;
+let playing = false;
+let raf = null;
+const muted = { lead: false, bass: false, kick: false, snare: false, hat: false };
+let partGains = {};
+let sched = [];
+let schedIdx = 0;
+
+function buildScheduled() {
+  sched = [];
+  const loops = 8; // cover ~2 minutes of seamless looping
+  for (let k = 0; k < loops; k++) {
+    for (const e of baseEvents) sched.push({ t: startTime + e.t + k * DURATION, ...e });
+    for (const p of ['kick', 'snare', 'hat']) {
+      for (const e of drumTimes[p]) {
+        sched.push({ t: startTime + e.t + k * DURATION, part: p, dur: e.dur, freq: 0, midi: 0, name: p });
+      }
+    }
+  }
+  sched.sort((a, b) => a.t - b.t);
+  schedIdx = 0;
+}
+
+function setPartMuteLive(part, mutedVal) {
+  if (!partGains[part]) return;
+  partGains[part].gain.linearRampToValueAtTime(mutedVal ? 0 : 1, ac.currentTime + 0.03);
+}
+
+function tick() {
+  if (!playing) return;
+  const now = ac.currentTime;
+  const lookahead = 0.15;
+  while (schedIdx < sched.length && sched[schedIdx].t <= now + lookahead) {
+    const e = sched[schedIdx++];
+    if (e.t >= now - 0.04 && !muted[e.part]) {
+      note(ac, e.t, e.freq, e.dur, e.part, partGains[e.part]);
+    }
+  }
+  draw();
+  raf = requestAnimationFrame(tick);
+}
+
+function startPlay() {
+  if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+  if (ac.state === 'suspended') ac.resume();
+  playing = true;
+  startTime = ac.currentTime + 0.05; // play always starts from bar 1
+  partGains = {};
+  const comp = ac.createDynamicsCompressor();
+  comp.threshold.value = -12; comp.knee.value = 30; comp.ratio.value = 4;
+  comp.attack.value = 0.01; comp.release.value = 0.1;
+  const master = ac.createGain(); master.gain.value = 0.8; // headroom, no clipping
+  for (const p of ['lead', 'bass', 'kick', 'snare', 'hat']) {
+    const g = ac.createGain();
+    g.gain.value = muted[p] ? 0 : 1;
+    g.connect(comp);
+    partGains[p] = g;
+  }
+  comp.connect(master); master.connect(ac.destination);
+  buildScheduled();
+  document.getElementById('play').textContent = 'Stop';
+  document.getElementById('play').className = 'stopped';
+  raf = requestAnimationFrame(tick);
+}
+
+function stopPlay() {
+  playing = false;
+  if (raf) { cancelAnimationFrame(raf); raf = null; }
+  document.getElementById('play').textContent = 'Play';
+  document.getElementById('play').className = '';
+  draw();
+}
+
+document.getElementById('play').addEventListener('click', () => {
+  playing ? stopPlay() : startPlay();
+});
+
+document.querySelectorAll('.mute').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const p = btn.dataset.part;
+    muted[p] = !muted[p];
+    btn.classList.toggle('muted', muted[p]);
+    if (ac) setPartMuteLive(p, muted[p]);
+  });
+});
+
+window.addEventListener('keydown', e => {
+  if (e.code === 'Space') {
+    e.preventDefault();
+    playing ? stopPlay() : startPlay();
+  }
+});
+
+// ---------- Test hook: OfflineAudioContext render ----------
+async function renderMix(parts) {
+  const offline = new OfflineAudioContext(2, SR * DURATION, SR);
+  const comp = offline.createDynamicsCompressor();
+  comp.threshold.value = -12; comp.knee.value = 30; comp.ratio.value = 4;
+  comp.attack.value = 0.01; comp.release.value = 0.1;
+  const master = offline.createGain(); master.gain.value = 0.8;
+  const sel = new Set(parts.filter(p => ['lead', 'bass', 'kick', 'snare', 'hat'].includes(p)));
+  const gains = {};
+  for (const p of sel) {
+    const g = offline.createGain(); g.gain.value = 1; g.connect(comp);
+    gains[p] = g;
+  }
+  comp.connect(master); master.connect(offline.destination);
+  for (const e of baseEvents) {
+    if (!sel.has(e.part)) continue;
+    note(offline, e.t, e.freq, e.dur, e.part, gains[e.part]);
+  }
+  for (const p of sel) {
+    if (p === 'lead' || p === 'bass') continue;
+    for (const e of drumTimes[p]) note(offline, e.t, 0, e.dur, p, gains[p]);
+  }
+  const promise = offline.startRendering ? offline.startRendering() : offline.render();
+  const buf = await promise;
+  return buf;
+}
+
+window.musicbox = { render: renderMix };
+
+// ---------- Piano roll visualization ----------
+const canvas = document.getElementById('roll');
+const cx = canvas.getContext('2d');
+const W = 1000, H = 700;
+const LEFT = 70, RIGHT = 985;
+const ROLL_W = RIGHT - LEFT;
+const TOP = 30, MEL_BOTTOM = 315;
+const DRUM_Y = { kick: 375, snare: 450, hat: 525 };
+const allMidis = baseEvents.map(e => e.midi).filter(m => m !== 0);
+const MIN_MIDI = Math.min(...allMidis), MAX_MIDI = Math.max(...allMidis);
+const SCALE = (MEL_BOTTOM - TOP) / (MAX_MIDI - MIN_MIDI + 1);
+const PITCH_LABELS = ['E2', 'C3', 'G3', 'C4', 'E4', 'G4', 'C5', 'E5', 'G5', 'A5', 'C6', 'D6'];
+
+function isActive(e, pos) {
+  let r = pos - e.t;
+  r = ((r % DURATION) + DURATION) % DURATION;
+  return r < e.dur;
+}
+function yOfMidi(midi) { return TOP + (MAX_MIDI - midi) * SCALE; }
+
+function draw() {
+  cx.clearRect(0, 0, W, H);
+
+  // panels
+  cx.fillStyle = '#0b1120';
+  cx.fillRect(LEFT, TOP, ROLL_W, MEL_BOTTOM - TOP + 1);
+  cx.fillStyle = '#090c14';
+  cx.fillRect(LEFT, MEL_BOTTOM + 12, ROLL_W, DRUM_Y.hat + DRUM_ROW_H - MEL_BOTTOM - 12);
+
+  const now = ac && playing ? ac.currentTime : 0;
+  const pos = startTime ? ((now - startTime) % DURATION + DURATION) % DURATION : 0;
+  const px = LEFT + (pos / DURATION) * ROLL_W;
+
+  // bar grid + bar numbers
+  cx.strokeStyle = '#1f2a3f'; cx.lineWidth = 1;
+  cx.beginPath();
+  for (let b = 0; b <= BARS; b++) {
+    const x = LEFT + (b / BARS) * ROLL_W;
+    cx.moveTo(x, TOP); cx.lineTo(x, DRUM_Y.hat + DRUM_ROW_H);
+  }
+  cx.stroke();
+  cx.fillStyle = '#94a3b8'; cx.globalAlpha = 0.55; cx.font = '11px system-ui';
+  for (let b = 0; b < BARS; b++) {
+    const x = LEFT + (b + 0.5) / BARS * ROLL_W;
+    cx.fillText('Bar ' + (b + 1), x - 16, 20);
+  }
+  cx.globalAlpha = 1;
+
+  // pitch reference lines + labels (melodic area)
+  cx.strokeStyle = '#141c2a'; cx.lineWidth = 1; cx.beginPath();
+  cx.fillStyle = '#64748b'; cx.font = '10px system-ui';
+  for (const lab of PITCH_LABELS) {
+    const m = midiOf(lab);
+    if (m == null || m < MIN_MIDI || m > MAX_MIDI) continue;
+    const y = yOfMidi(m);
+    cx.moveTo(LEFT, y); cx.lineTo(RIGHT, y);
+    cx.fillText(lab, 10, y + 3);
+  }
+  cx.stroke();
+
+  // melodic notes: lead and bass (different colours)
+  const noteColor = { lead: '#a78bfa', bass: '#34d399' };
+  baseEvents
+    .filter(e => e.part === 'lead' || e.part === 'bass')
+    .forEach(e => {
+      const x = LEFT + (e.t / DURATION) * ROLL_W;
+      const wdt = Math.max(2.5, (e.dur / DURATION) * ROLL_W);
+      const y = yOfMidi(e.midi);
+      const h = Math.max(4, SCALE * 0.85);
+      const active = isActive(e, pos);
+      cx.fillStyle = noteColor[e.part];
+      cx.globalAlpha = active ? 1 : 0.5;
+      cx.fillRect(x, y - h / 2, wdt, h);
+      if (active) {
+        cx.strokeStyle = '#ffffff'; cx.lineWidth = 1.6;
+        cx.strokeRect(x, y - h / 2, wdt, h);
+      }
+    });
+  cx.globalAlpha = 1;
+
+  // drum rows underneath
+  const drumColor = { kick: '#f87171', snare: '#60a5fa', hat: '#94a3b8' };
+  ['kick', 'snare', 'hat'].forEach(p => {
+    const y = DRUM_Y[p];
+    cx.fillStyle = '#374151';
+    cx.fillRect(LEFT, y - 10, ROLL_W, 2);
+    cx.fillStyle = '#64748b'; cx.font = '11px system-ui';
+    cx.fillText(p.toUpperCase(), 10, y + 5);
+    drumTimes[p].forEach(e => {
+      const x = LEFT + (e.t / DURATION) * ROLL_W;
+      const active = isActive(e, pos);
+      cx.fillStyle = drumColor[p];
+      cx.globalAlpha = active ? 1 : 0.45;
+      const r = active ? 6.5 : 4.5;
+      cx.beginPath(); cx.arc(x, y, r, 0, Math.PI * 2); cx.fill();
+      if (active) {
+        cx.strokeStyle = '#ffffff'; cx.lineWidth = 1.4;
+        cx.stroke();
+      }
+    });
+  });
+  cx.globalAlpha = 1;
+
+  // playhead (crosses in time with the sound)
+  cx.strokeStyle = '#ef4444'; cx.lineWidth = 2.6; cx.lineCap = 'round';
+  cx.beginPath(); cx.moveTo(px, TOP); cx.lineTo(px, DRUM_Y.hat + DRUM_ROW_H); cx.stroke();
+  cx.fillStyle = '#ef4444'; cx.beginPath(); cx.arc(px, TOP, 4, 0, Math.PI * 2); cx.fill();
+
+  if (playing) {
+    const bar = Math.floor(pos / BAR) + 1;
+    document.getElementById('status').textContent = `Playing — bar ${bar} of 8 (loops every 16 s)`;
+  }
+}
+
+draw(); // initial static roll
+</script>
+</body>
+</html>

@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Wire Routing Puzzle</title>
+<style>
+:root{
+  --bg:#171a1f;
+  --panel:#222833;
+  --grid:#2c3340;
+  --text:#e8eaee;
+  --muted:#9aa0aa;
+}
+* {box-sizing:border-box; margin:0; padding:0;}
+body{
+  background:var(--bg);
+  color:var(--text);
+  font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  display:flex; flex-direction:column; align-items:center; justify-content:center;
+  height:100vh; overflow:hidden;
+}
+.controls{
+  display:flex; flex-wrap:wrap; gap:10px; align-items:center;
+  margin-bottom:10px; padding:0 6px;
+}
+button{
+  display:inline-flex; align-items:center; gap:6px;
+  padding:8px 14px; font-size:14px; font-weight:600;
+  color:var(--text); background:var(--panel); border:1px solid var(--grid);
+  border-radius:8px; cursor:pointer;
+}
+button:hover:not(:disabled){ background:#2f3846; border-color:#556070; }
+button:disabled{ opacity:0.5; cursor:not-allowed; }
+label{ font-size:14px; color:var(--muted); margin-right:6px; }
+input[type=range]{ width:110px; accent-color:#4fc3f7; }
+.stage{ position:relative; display:inline-block; }
+canvas{
+  display:block; background:#1e232b; border:1px solid var(--grid);
+  border-radius:8px; box-shadow:0 20px 40px rgba(0,0,0,.6);
+  max-width:94vw; max-height:78vh; cursor:crosshair;
+}
+#status{ margin-top:10px; font-size:15px; color:var(--muted); min-height:18px; }
+#status.ok{ color:#4fc3f7; font-weight:700; }
+#status.bad{ color:#ff6b6b; font-weight:700; }
+.small{ font-size:12px; color:var(--muted); }
+</style>
+</head>
+<body>
+<div class="controls">
+  <button id="btnNew">NEW BOARD</button>
+  <button id="btnRoute">ROUTE ALL</button>
+  <button id="btnClear">CLEAR</button>
+  <label>Size <input id="sz" type="range" min="5" max="14" value="8"></label>
+  <span class="small" id="szLabel">8 x 8</span>
+</div>
+<div class="stage"><canvas id="cv"></canvas></div>
+<div id="status">Ready</div>
+<script>
+"use strict";
+
+const cv = document.getElementById('cv');
+const cx = cv.getContext('2d');
+const btnNew = document.getElementById('btnNew');
+const btnRoute = document.getElementById('btnRoute');
+const btnClear = document.getElementById('btnClear');
+const szIn = document.getElementById('sz');
+const szLab = document.getElementById('szLabel');
+const statusEl = document.getElementById('status');
+
+let GSIZE = 8;
+let cell = 1;
+let pairs = [];          // {id, from:[r,c], to:[r,c]}
+let wires = [];          // per pair: array of [r,c] or null
+let gGrid = null;        // Int16Array size*size: -1 free, else pair index
+let drag = null;         // {pi, path:[{r,c}]}
+let solver = null;       // active RouterSearch (animation)
+let animating = false;
+let showPulse = false;
+let pulseEnd = 0;
+let animStart = 0;
+
+function setStatus(msg, cls){ statusEl.textContent = msg; statusEl.className = cls || ''; }
+
+function resize(){
+  const maxW = Math.floor(Math.min(window.innerWidth, window.innerHeight) * 0.92);
+  const d = Math.min(maxW, 720);
+  cv.width = d; cv.height = d;
+  cell = d / GSIZE;
+  draw();
+}
+window.addEventListener('resize', resize);
+szIn.addEventListener('input', ()=>{ szLab.textContent = szIn.value + ' x ' + szIn.value; });
+resize();
+
+// ---------- helpers ----------
+function man(a,b){ return Math.abs(a[0]-b[0]) + Math.abs(a[1]-b[1]); }
+
+function pairColor(i){
+  const h = (i * 137.508) % 360;
+  const l = 50 + (i % 2) * 7;
+  return `hsl(${h}, 82%, ${l}%)`;
+}
+
+// ---------- random board (guaranteed solvable) ----------
+function randomBoard(n){
+  const numPairs = Math.max(2, Math.min(14, n));
+  const pairs_ = [];
+  // Shuffle rows and place one pair per row with a horizontal path.
+  // Paths on different rows never intersect, so the board is always solvable.
+  const rows = [];
+  for(let r=0;r<n;r++) rows.push(r);
+  for(let k=rows.length-1;k>0;k--){ const j=Math.floor(Math.random()*(k+1)); [rows[k],rows[j]]=[rows[j],rows[k]]; }
+  for(let i=0;i<numPairs && i<rows.length;i++){
+    const r = rows[i];
+    const c1 = Math.floor(Math.random()*n);
+    let c2;
+    do { c2 = Math.floor(Math.random()*n); } while(c2 === c1);
+    pairs_.push({id:String.fromCharCode(65+i), from:[r,c1], to:[r,c2]});
+  }
+  if (pairs_.length < 2) return randomBoard(n);
+  return {size:n, pairs:pairs_};
+}
+
+function bfsPath(n, used, a, b){
+  const start = a[0]*n+a[1], goal = b[0]*n+b[1];
+  const q=[start]; const prev = new Int32Array(n*n); prev.fill(-1);
+  prev[start] = start;
+  const dirs=[[-1,0],[1,0],[0,-1],[0,1]];
+  let head=0;
+  while(head<q.length){
+    const cur = q[head++];
+    if (cur===goal) break;
+    const r=(cur/n)|0, cc=cur%n;
+    for(const [dr,dc] of dirs){
+      const nr=r+dr, nc=cc+dc;
+      if(nr<0||nr>=n||nc<0||nc>=n) continue;
+      const id=nr*n+nc;
+      if(prev[id]!==-1) continue;
+      if (id!==goal && used[id]) continue;
+      prev[id]=cur; q.push(id);
+    }
+  }
+  if (prev[goal]===-1 && goal!==start) return null;
+  const path=[]; let cur=goal;
+  while(cur!==start){ path.push([(cur/n)|0, cur%n]); cur=prev[cur]; }
+  path.push([a[0],a[1]]);
+  path.reverse();
+  return path;
+}
+
+// ---------- cell <-> pixel ----------
+function cellCenter(r,c){ return {x:(c+0.5)*cell, y:(r+0.5)*cell}; }
+function pointerCell(e){
+  const rct = cv.getBoundingClientRect();
+  const sx = cv.width / Math.max(rct.width,1);
+  const sy = cv.height / Math.max(rct.height,1);
+  const x = (e.clientX - rct.left) * sx;
+  const y = (e.clientY - rct.top) * sy;
+  const r = Math.floor(y / cell), c = Math.floor(x / cell);
+  if (r<0||r>=GSIZE||c<0||c>=GSIZE) return null;
+  return {r,c};
+}
+
+// ---------- drawing ----------
+function drawPin(r,c,letter,color){
+  const cen = cellCenter(r,c);
+  const rad = cell * 0.28;
+  cx.save();
+  cx.shadowBlur = 14; cx.shadowColor = color;
+  cx.fillStyle = '#1c212a';
+  cx.strokeStyle = color; cx.lineWidth = 2;
+  cx.beginPath(); cx.arc(cen.x, cen.y, rad, 0, 2*Math.PI); cx.fill(); cx.stroke();
+  cx.fillStyle = color; cx.shadowBlur = 0;
+  cx.textAlign='center'; cx.textBaseline='middle';
+  cx.font = (cell*0.55) + 'px system-ui, sans-serif';
+  cx.fillText(letter, cen.x, cen.y + cell*0.02);
+  cx.restore();
+}
+
+function drawWirePath(path, color, alpha, glow){
+  if (!path || path.length < 2) return;
+  cx.save();
+  cx.globalAlpha = alpha;
+  cx.lineJoin = 'round'; cx.lineCap = 'round';
+  cx.lineWidth = cell * 0.52;
+  cx.strokeStyle = color;
+  if (glow){ cx.shadowBlur = 12; cx.shadowColor = color; }
+  cx.beginPath();
+  const p0 = cellCenter(path[0][0], path[0][1]);
+  cx.moveTo(p0.x, p0.y);
+  for(let k=1;k<path.length;k++){
+    const c = cellCenter(path[k][0], path[k][1]);
+    cx.lineTo(c.x, c.y);
+  }
+  cx.stroke();
+  cx.restore();
+}
+
+function draw(disp, opts){
+  opts = opts || {};
+  const glow = !!opts.glow;
+  const alpha = opts.pulse !== undefined ? opts.pulse : 1;
+  cx.clearRect(0,0,cv.width,cv.height);
+  // grid lines
+  cx.strokeStyle = '#2c3340';
+  cx.lineWidth = 1;
+  cx.beginPath();
+  for(let i=0;i<=GSIZE;i++){
+    const v = i*cell;
+    cx.moveTo(v,0); cx.lineTo(v,cv.height);
+    cx.moveTo(0,v); cx.lineTo(cv.width,v);
+  }
+  cx.stroke();
+  // wires
+  for(let i=0;i<pairs.length;i++){
+    const w = (disp && disp[i]) ? disp[i] : (wires[i] || null);
+    if (!w || w.length < 2) continue;
+    drawWirePath(w, pairColor(i), alpha, glow);
+  }
+  // drag wire (no glow)
+  if (drag){
+    drawWirePath(drag.path.map(p=>[p.r,p.c]), pairColor(drag.pi), 0.5, false);
+  }
+  // pins
+  for(let i=0;i<pairs.length;i++){
+    const p = pairs[i];
+    drawPin(p.from[0], p.from[1], p.id, pairColor(i));
+    drawPin(p.to[0], p.to[1], p.id, pairColor(i));
+  }
+}
+
+// ---------- board setup ----------
+function setupBoard(board){
+  stopAnim();
+  GSIZE = board.size;
+  pairs = board.pairs.map((p,i)=>({id: p.id, from:[p.from[0], p.from[1]], to:[p.to[0], p.to[1]]}));
+  wires = Array(pairs.length).fill(null);
+  gGrid = new Int16Array(GSIZE*GSIZE).fill(-1);
+  pairs.forEach((p,i)=>{
+    gGrid[p.from[0]*GSIZE+p.from[1]] = i;
+    gGrid[p.to[0]*GSIZE+p.to[1]] = i;
+  });
+  drag = null;
+  resize();
+  setStatus(pairs.length + ' pairs');
+}
+
+// ---------- manual routing ----------
+function commitDrag(){
+  const pi = drag.pi;
+  const path = drag.path.map(p=>[p.r,p.c]);
+  wires[pi] = path;
+  for(const [r,c] of path) gGrid[r*GSIZE+c] = pi;
+  drag = null;
+  setStatus('Wired ' + pairs[pi].id);
+  draw();
+}
+
+cv.addEventListener('mousedown', e=>{
+  if (animating) return;
+  const c = pointerCell(e);
+  if (!c) return;
+  const pi = gGrid[c.r*GSIZE+c.c];
+  if (pi === -1 || pi === undefined) return;
+  if (wires[pi]) return; // already routed
+  const p = pairs[pi];
+  if (!((c.r===p.from[0]&&c.c===p.from[1]) || (c.r===p.to[0]&&c.c===p.to[1]))) return;
+  drag = {pi, path: [{r:c.r,c:c.c}]};
+  draw();
+}, {passive:false});
+
+cv.addEventListener('mousemove', e=>{
+  if (!drag || animating) return;
+  const c = pointerCell(e);
+  if (!c) return;
+  const p = pairs[drag.pi];
+  const last = drag.path[drag.path.length-1];
+  // dragging back along the wire shortens it
+  if (drag.path.length >= 2 && drag.path[drag.path.length-2].r === c.r && drag.path[drag.path.length-2].c === c.c){
+    drag.path.pop();
+    draw(); return;
+  }
+  // no revisiting cells
+  if (drag.path.some(cc=> cc.r===c.r && cc.c===c.c)) return;
+  // must be adjacent
+  if (Math.abs(c.r-last.r) + Math.abs(c.c-last.c) !== 1) return;
+  // reached partner pin -> commit
+  if (c.r===p.to[0] && c.c===p.to[1]){
+    drag.path.push({r:c.r,c:c.c});
+    commitDrag();
+    return;
+  }
+  // free cell only (refuse other wires / pins)
+  if (gGrid[c.r*GSIZE+c.c] !== -1) return;
+  drag.path.push({r:c.r,c:c.c});
+  draw();
+}, {passive:false});
+
+cv.addEventListener('mouseup', e=>{
+  if (!drag) return;
+  const p = pairs[drag.pi];
+  const head = drag.path[drag.path.length-1];
+  if (!(head.r===p.to[0] && head.c===p.to[1] && drag.path.length>1)){
+    drag = null;
+    if (!animating) draw();
+    return;
+  }
+  drag = null;
+  if (!animating) draw();
+}, {passive:false});
+
+cv.addEventListener('contextmenu', e=>e.preventDefault());
+
+// ---------- solver (step-wise backtracking + branch & bound) ----------
+class RouterSearch {
+  constructor(pairsList, wiresArray, gridArray, onEvent){
+    this.pairs = pairsList;
+    this.N = pairsList.length;
+    this.n = GSIZE;
+    this.wires = wiresArray;      // mutated in place
+    this.grid = gridArray;        // shared Int16Array
+    // order pairs by manhattan distance (shortest first)
+    this.order = [];
+    for(let i=0;i<this.N;i++) if (!wiresArray[i]) this.order.push(i);
+    this.order.sort((a,b)=> man(pairsList[a].from,pairsList[a].to) - man(pairsList[b].from,pairsList[b].to));
+    this.bestTotal = Infinity;
+    this.bestWires = null;
+    this.boundary = [];           // stack of {orderIndex, path, nextDir}
+    this.curOrderIdx = 0;
+    this.curPair = this.order.length ? this.order[0] : -1;
+    this.path = this.curPair>=0 ? [{r:this.pairs[this.curPair].from[0], c:this.pairs[this.curPair].from[1]}] : [];
+    this.nextDir = this.curPair>=0 ? [0] : [];
+    this.steps = 0;
+    this.finished = false;
+    this.solved = false;
+    this.onEvent = onEvent || null;
+    this.deadline = Infinity;
+    if (this.curPair < 0){ this.finished = true; this.solved = true; this.record(); }
+  }
+  neighbors(r,c,p){
+    const res = [];
+    const dirs=[[-1,0],[1,0],[0,-1],[0,1]];
+    const tr=p.to[0], tc=p.to[1];
+    for(const [dr,dc] of dirs){
+      const nr=r+dr, nc=c+dc;
+      if(nr<0||nr>=this.n||nc<0||nc>=this.n) continue;
+      if(nr===tr && nc===tc){ res.push({r:nr,c:nc,complete:true}); continue; }
+      if (this.grid[nr*this.n+nc] !== -1) continue; // occupied (wire or foreign pin) or own path
+      res.push({r:nr,c:nc,complete:false});
+    }
+    res.sort((a,b)=>(Math.abs(a.r-tr)+Math.abs(a.c-tc))-(Math.abs(b.r-tr)+Math.abs(b.c-tc)));
+    return res;
+  }
+  lowerBound(){
+    let lb=0;
+    for(let i=0;i<this.N;i++){
+      if (this.wires[i]!=null) lb += this.wires[i].length;
+      else if (i===this.curPair) lb += this.path.length;
+      else lb += man(this.pairs[i].from, this.pairs[i].to)+1;
+    }
+    return lb;
+  }
+  unmarkPair(pi){
+    const w = this.wires[pi];
+    if(!w) return;
+    const p = this.pairs[pi];
+    for(const [r,c] of w){
+      if ((r===p.from[0]&&c===p.from[1]) || (r===p.to[0]&&c===p.to[1])) continue;
+      this.grid[r*this.n+c] = -1;
+    }
+    this.wires[pi] = null;
+  }
+  remarkPath(path, pi){
+    const p = this.pairs[pi];
+    for(const {r,c} of path){
+      if ((r===p.from[0]&&c===p.from[1]) || (r===p.to[0]&&c===p.to[1])) continue;
+      this.grid[r*this.n+c] = pi;
+    }
+  }
+  record(){
+    let total=0;
+    for(let i=0;i<this.N;i++) total += (this.wires[i] ? this.wires[i].length : 0);
+    if (total < this.bestTotal){
+      this.bestTotal = total;
+      this.bestWires = this.wires.map(w => w ? w.map(p=>[p[0],p[1]]) : null);
+      return true;
+    }
+    return false;
+  }
+  backtrackOne(){
+    if (this.path.length > 1){
+      const popped = this.path.pop(); this.nextDir.pop();
+      const p = this.pairs[this.curPair];
+      if (!((popped.r===p.from[0]&&popped.c===p.from[1]) || (popped.r===p.to[0]&&popped.c===p.to[1]))) this.grid[popped.r*this.n+popped.c] = -1;
+      return {type:'backtrack', cell:[popped.r,popped.c], pi: this.curPair};
+    }
+    // at from pin with no options: retreat to previous pair's boundary
+    if (this.boundary.length === 0){
+      this.finished = true;
+      this.solved = !!this.bestWires;
+      return {type: this.solved ? 'solved' : 'failed'};
+    }
+    const frame = this.boundary.pop();
+    const prevPair = this.order[frame.orderIndex];
+    this.unmarkPair(this.curPair);
+    this.curOrderIdx = frame.orderIndex;
+    this.curPair = prevPair;
+    this.path = frame.path.map(c=>({r:c[0],c:c[1]}));
+    this.nextDir = frame.nextDir.slice();
+    this.remarkPath(this.path, this.curPair);
+    return {type:'backtrack', cell:[this.path[this.path.length-1].r, this.path[this.path.length-1].c], pi: this.curPair};
+  }
+  step(){
+    if (this.finished) return {type: this.solved ? 'solved' : 'failed'};
+    this.steps++;
+    if ((this.steps & 255) === 0){
+      if (performance.now() >= this.deadline){
+        this.finished = true;
+        this.solved = !!this.bestWires;
+        return {type: 'timeout'};
+      }
+    }
+    while(true){
+      const p = this.pairs[this.curPair];
+      const head = this.path[this.path.length-1];
+      // prune by current best
+      if (this.bestTotal !== Infinity && this.lowerBound() >= this.bestTotal){
+        const ev = this.backtrackOne();
+        if (ev.type === 'solved' || ev.type === 'failed') return ev;
+        if (this.onEvent) this.onEvent(ev);
+        continue;
+      }
+      const nbrs = this.neighbors(head.r, head.c, p);
+      const di = this.nextDir[this.nextDir.length-1];
+      if (di < nbrs.length){
+        const nb = nbrs[di];
+        this.nextDir[this.nextDir.length-1] = di + 1;
+        if (nb.complete){
+          const fullPath = this.path.concat({r:nb.r,c:nb.c});
+          this.wires[this.curPair] = fullPath.map(({r,c})=>[r,c]);
+          if (this.curOrderIdx + 1 === this.N){
+            // completed the last pair -> a full solution
+            const improved = this.record();
+            this.unmarkPair(this.curPair);
+            // retreat to previous pair to try alternatives; if none, we're done
+            if (this.boundary.length > 0){
+                const frame = this.boundary.pop();
+                this.curOrderIdx = frame.orderIndex;
+                this.curPair = this.order[this.curOrderIdx];
+                this.path = frame.path.map(c=>({r:c[0],c:c[1]}));
+                this.nextDir = frame.nextDir.slice();
+                this.remarkPath(this.path, this.curPair);
+            } else {
+                this.finished = true;
+                this.solved = !!this.bestWires;
+            }
+            if (this.onEvent && improved) this.onEvent({type:'improved', total: this.bestTotal});
+            if (improved) return {type:'improved', total: this.bestTotal};
+            continue; // keep searching for better
+          } else {
+            this.boundary.push({orderIndex: this.curOrderIdx, path: this.path.slice(), nextDir: this.nextDir.slice()});
+            this.curOrderIdx++;
+            this.curPair = this.order[this.curOrderIdx];
+            this.path = [{r:this.pairs[this.curPair].from[0], c:this.pairs[this.curPair].from[1]}];
+            this.nextDir = [0];
+            if (this.onEvent) this.onEvent({type:'pairDone', pi: this.curPair});
+            return {type:'pairDone', pi: this.curPair};
+          }
+        } else {
+          this.grid[nb.r*this.n+nb.c] = this.curPair;
+          this.path.push({r:nb.r,c:nb.c});
+          this.nextDir.push(0);
+          if (this.onEvent) this.onEvent({type:'grow', cell:[nb.r,nb.c], pi: this.curPair});
+          return {type:'grow', cell:[nb.r,nb.c], pi: this.curPair};
+        }
+      } else {
+        return this.backtrackOne();
+      }
+    }
+  }
+}
+
+// ---------- build display from solver state ----------
+function buildDisplay(sw){
+  const disp = wires.map(w => w ? w.map(p=>[p[0],p[1]]) : null);
+  if (sw && sw.path && sw.path.length){
+    disp[sw.curPair] = sw.path.map(c=>[c.r,c.c]);
+  }
+  return disp;
+}
+
+function bestDisplay(){
+  return wires.map(w => w ? w.map(p=>[p[0],p[1]]) : null);
+}
+
+// ---------- commit best solution back to board ----------
+function commitBest(sw){
+  gGrid.fill(-1);
+  pairs.forEach((p,i)=>{
+    gGrid[p.from[0]*GSIZE+p.from[1]] = i;
+    gGrid[p.to[0]*GSIZE+p.to[1]] = i;
+  });
+  if (sw.bestWires){
+    for(let i=0;i<pairs.length;i++){
+      if (sw.bestWires[i]){
+        wires[i] = sw.bestWires[i].map(p=>[p[0],p[1]]);
+        for(const [r,c] of wires[i]) gGrid[r*GSIZE+c] = i;
+      } else wires[i] = null;
+    }
+  } else {
+    for(let i=0;i<pairs.length;i++) wires[i] = null;
+  }
+}
+
+// ---------- animation driver ----------
+let pulsed = false;
+function animLoop(t){
+  if (!animating || !solver) return;
+  const frameStart = performance.now();
+  while (!solver.finished && performance.now() - frameStart < 14){
+    const ev = solver.step();
+    if (ev.type === 'improved'){
+      if (!pulsed) pulsed = true;
+      const elapsed = Math.round(performance.now() - animStart);
+      setStatus('Routing...  best wire: ' + solver.bestTotal);
+    }
+    if (ev.type === 'timeout' || ev.type === 'solved' || ev.type === 'failed') break;
+  }
+  draw(buildDisplay(solver));
+  if (solver.finished){
+    animating = false;
+    btnRoute.disabled = false; btnNew.disabled = false; btnClear.disabled = false;
+    commitBest(solver);
+    if (solver.solved){
+      const ms = Math.round(performance.now() - animStart);
+      startPulse();
+      setStatus('ROUTED  •  ' + ms + ' ms  •  wire: ' + solver.bestTotal, 'ok');
+    } else {
+      draw(bestDisplay(), {glow:true});
+      setStatus('NO ROUTE FOUND', 'bad');
+    }
+    solver = null;
+    return;
+  }
+  requestAnimationFrame(animLoop);
+}
+
+function startPulse(){
+  showPulse = true;
+  pulseEnd = performance.now() + 400;
+  (function loop(){
+    if (!showPulse){ draw(bestDisplay(), {glow:true}); return; }
+    const t = (pulseEnd - performance.now()) / 400;
+    if (t <= 0){ showPulse = false; draw(bestDisplay(), {glow:true}); return; }
+    const pulse = 0.5 + 0.5 * Math.sin(t * Math.PI);
+    draw(bestDisplay(), {glow:true, pulse: pulse});
+    requestAnimationFrame(loop);
+  })();
+}
+
+function startAnim(){
+  if (animating) return;
+  const hasUnrouted = pairs.some((p,i)=>!wires[i]);
+  if (!hasUnrouted){ setStatus('All routed'); return; }
+  animating = true; pulsed = false; showPulse = false;
+  btnRoute.disabled = true; btnNew.disabled = true; btnClear.disabled = true;
+  solver = new RouterSearch(pairs, wires, gGrid, null);
+  solver.deadline = performance.now() + 20000;
+  animStart = performance.now();
+  setStatus('Routing...');
+  requestAnimationFrame(animLoop);
+}
+
+function stopAnim(){
+  animating = false;
+  solver = null;
+  btnRoute.disabled = false; btnNew.disabled = false; btnClear.disabled = false;
+}
+
+// ---------- public API ----------
+window.router = {
+  load(board){
+    setupBoard(board);
+    draw();
+  },
+  async solve(){
+    // wait for any animation to finish
+    if (animating){
+      await new Promise(res=>{
+        const iv = setInterval(()=>{ if(!animating){ clearInterval(iv); res(); } }, 30);
+      });
+    }
+    const t0 = performance.now();
+    const gw = wires.map(w => w ? w.map(p=>[p[0],p[1]]) : null);
+    const gg = new Int16Array(gGrid);
+    const sw = new RouterSearch(pairs, gw, gg, null);
+    sw.deadline = t0 + 20000;
+    while (!sw.finished){
+      const frameStart = performance.now();
+      let steps = 0;
+      while (!sw.finished && steps < 8192 && performance.now() - frameStart < 6){
+        sw.step(); steps++;
+      }
+      if (!sw.finished) await new Promise(res => setTimeout(res, 0));
+    }
+    const ms = Math.round(performance.now() - t0);
+    if (sw.bestWires){
+      const paths = {};
+      for(let i=0;i<pairs.length;i++) paths[pairs[i].id] = sw.bestWires[i];
+      return {solved: true, ms, paths};
+    }
+    return {solved: false, ms, paths: {}};
+  },
+  random(size){
+    return randomBoard(size);
+  }
+};
+
+// ---------- buttons ----------
+btnNew.addEventListener('click', ()=>{
+  setupBoard(randomBoard(parseInt(szIn.value, 10) || 8));
+});
+btnRoute.addEventListener('click', startAnim);
+btnClear.addEventListener('click', ()=>{
+  stopAnim();
+  wires = Array(pairs.length).fill(null);
+  gGrid.fill(-1);
+  pairs.forEach((p,i)=>{
+    gGrid[p.from[0]*GSIZE+p.from[1]] = i;
+    gGrid[p.to[0]*GSIZE+p.to[1]] = i;
+  });
+  drag = null;
+  setStatus(pairs.length + ' pairs');
+  draw();
+});
+
+// init
+setupBoard(randomBoard(8));
+</script>
+</body>
+</html>

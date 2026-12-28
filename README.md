@@ -58,7 +58,7 @@ npm run check 5 qwen     # test number, then the model's folder name
 | 3. [The decider](films/3-the-decider.md) | 9 to 14 | Qwen, Muse, Nemotron | [Watch](https://youtu.be/1_2dO1Y9frQ) |
 | 4. [NemoChonk Nano, twice](films/4-nemochonk-twice.md) | All 14 | NemoChonk on two servers | [Watch](https://youtu.be/4g84cY__FP8) |
 | 5. [£1,200 v £14,000](films/5-3090-vs-pro-6000.md) | All 14 | Qwen on two graphics cards | [Watch](https://youtu.be/xg96HTWAzyk) |
-| 6. [The top ten](films/6-top-ten.md) | All 14 | Ten models, eight of them new | Coming soon |
+| 6. [The top ten](films/6-top-ten.md) | All 14 | Ten models, eight of them new | [Watch](https://youtu.be/gsLj_-jI2ZU) |
 
 Each film's page has its winners, and how the models were run.
 

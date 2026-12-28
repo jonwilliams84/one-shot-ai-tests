@@ -1,5 +1,7 @@
 # Film 6: the top ten
 
+Video: https://youtu.be/gsLj_-jI2ZU
+
 [All the results](../README.md)
 
 Ten AI models you can run at home, in the order a search ranked them, all given the same fourteen tests. Eight are new here. Qwen4 and NemoChonk ran theirs for earlier films.
